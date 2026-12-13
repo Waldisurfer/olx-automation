@@ -63,6 +63,17 @@ Open http://localhost:5173
 
 > **Note:** OLX requires publicly accessible image URLs. For local development use `npx localtunnel --port 3001` and set `PUBLIC_BASE_URL` to the tunnel URL.
 
+## Claude Code skill (no backend needed)
+
+`skill/olx-listing/` does the same job inside Claude Code: give it photos and notes, and Claude identifies the item, writes the Polish copy, prices it from comparable OLX listings, and after your approval fills in and publishes the listing in your own logged-in Chrome via Claude in Chrome. Paid promotions are always skipped.
+
+```bash
+ln -s "$PWD/skill/olx-listing" ~/.claude/skills/olx-listing
+node --test skill/olx-listing/scripts/*.test.mjs   # price suggestion tests
+```
+
+Listing data is kept outside the repo in `~/olx-listings/`.
+
 ## Project Structure
 
 ```
