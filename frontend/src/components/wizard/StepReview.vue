@@ -34,6 +34,8 @@ function buildCreateDto() {
     aiGeneratedDescription: wizard.analysisResult?.description ?? '',
     reductionPercent: wizard.reductionPercent,
     reductionIntervalDays: wizard.reductionIntervalDays,
+    priceReductionEnabled: wizard.priceReductionEnabled,
+    minPrice: wizard.minPrice,
   };
 }
 
@@ -100,9 +102,11 @@ async function publish() {
       <p class="description">{{ wizard.editedDescription }}</p>
       <div class="price-row">
         <span class="price">{{ wizard.finalPrice?.toLocaleString('pl-PL') }} PLN</span>
-        <span class="reduction-info">
+        <span v-if="wizard.priceReductionEnabled" class="reduction-info">
           Obniżka {{ wizard.reductionPercent }}% co {{ wizard.reductionIntervalDays }} dni
+          <template v-if="wizard.minPrice"> · nie poniżej {{ wizard.minPrice.toLocaleString('pl-PL') }} PLN</template>
         </span>
+        <span v-else class="reduction-info">Automatyczna obniżka wyłączona</span>
       </div>
     </div>
 

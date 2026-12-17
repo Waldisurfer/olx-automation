@@ -2,6 +2,7 @@ import cron from 'node-cron';
 import { ListingRepository } from '../db/repositories/ListingRepository.js';
 import { ListingPublisher } from '../services/ListingPublisher.js';
 import { config } from '../config/AppConfig.js';
+import { computeReducedPrice, effectiveFloor } from '../services/priceReduction.js';
 
 export function startPriceReductionJob(): void {
   // Runs every 12 hours
@@ -17,13 +18,12 @@ export function startPriceReductionJob(): void {
     let reduced = 0;
     for (const listing of due) {
       try {
-        const newPrice = Math.max(
-          Math.round((listing.price * (1 - listing.reductionPercent / 100)) / 10) * 10,
-          config.priceReduction.minPricePln
-        );
+        const floor = effectiveFloor(listing.minPrice, config.priceReduction.minPricePln);
+        const newPrice = computeReducedPrice(listing.price, listing.reductionPercent, floor);
 
-        if (newPrice >= listing.price) {
-          console.log(`[PriceReductionJob] Listing #${listing.id} already at minimum price, skipping.`);
+        if (newPrice == null) {
+          await ListingRepository.clearNextReduction(listing.id);
+          console.log(`[PriceReductionJob] Listing #${listing.id} already at minimum price, stopping.`);
           continue;
         }
 

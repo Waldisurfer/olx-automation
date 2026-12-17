@@ -13,6 +13,7 @@ onMounted(() => store.fetchAll());
 
 const active = computed(() => store.listings.filter((l) => l.status === 'active'));
 const drafts = computed(() => store.listings.filter((l) => l.status === 'draft'));
+const paused = computed(() => store.listings.filter((l) => l.status === 'paused'));
 const sold = computed(() => store.listings.filter((l) => l.status === 'sold'));
 const totalValue = computed(() => active.value.reduce((s, l) => s + l.price, 0));
 </script>
@@ -53,6 +54,13 @@ const totalValue = computed(() => active.value.reduce((s, l) => s + l.price, 0))
         <h2 class="section-title">Szkice</h2>
         <div class="grid">
           <ListingCard v-for="l in drafts" :key="l.id" :listing="l" />
+        </div>
+      </section>
+
+      <section v-if="paused.length">
+        <h2 class="section-title">Wstrzymane</h2>
+        <div class="grid">
+          <ListingCard v-for="l in paused" :key="l.id" :listing="l" />
         </div>
       </section>
 

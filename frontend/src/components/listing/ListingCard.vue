@@ -31,8 +31,12 @@ const nextReduction = computed(() => {
       </div>
       <h3 class="title">{{ listing.title }}</h3>
       <div class="price">{{ listing.price.toLocaleString('pl-PL') }} PLN</div>
-      <div v-if="nextReduction && listing.status === 'active'" class="next-reduction">
+      <div v-if="listing.status === 'active' && !listing.priceReductionEnabled" class="next-reduction">
+        Bez auto-obniżki
+      </div>
+      <div v-else-if="nextReduction && listing.status === 'active'" class="next-reduction">
         Obniżka: {{ nextReduction }}
+        <template v-if="listing.minPrice != null"> · próg {{ listing.minPrice.toLocaleString('pl-PL') }}</template>
       </div>
     </div>
   </div>

@@ -21,11 +21,15 @@ export interface Listing {
   aiGeneratedDescription: string;
   reductionPercent: number;
   reductionIntervalDays: number;
+  priceReductionEnabled: boolean;
+  minPrice: number | null;
   nextReductionAt?: string;
   publishedAt?: string;
   soldAt?: string;
   createdAt: string;
   updatedAt: string;
+  userId?: number;
+  sessionId?: string;
 }
 
 export interface PriceHistoryEntry {
@@ -68,6 +72,8 @@ export interface CreateListingDto {
   aiGeneratedDescription?: string;
   reductionPercent?: number;
   reductionIntervalDays?: number;
+  priceReductionEnabled?: boolean;
+  minPrice?: number | null;
 }
 
 export interface UpdateListingDto {
@@ -82,4 +88,6 @@ export interface UpdateListingDto {
   shipping?: boolean;
   reductionPercent?: number;
   reductionIntervalDays?: number;
+  priceReductionEnabled?: boolean;
+  minPrice?: number | null;
 }

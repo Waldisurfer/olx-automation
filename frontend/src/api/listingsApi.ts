@@ -18,12 +18,13 @@ export const listingsApi = {
     condition?: string; city?: string; negotiable?: boolean; shipping?: boolean;
     aiGeneratedDescription?: string;
     reductionPercent?: number; reductionIntervalDays?: number;
+    priceReductionEnabled?: boolean; minPrice?: number | null;
   }): Promise<Listing> {
     const { data } = await apiClient.post<Listing>('/listings', dto);
     return data;
   },
 
-  async update(id: number, dto: Partial<{ title: string; description: string; categoryId: number; categoryName: string; price: number; condition: string; city: string; negotiable: boolean; shipping: boolean; reductionPercent: number; reductionIntervalDays: number }>): Promise<Listing> {
+  async update(id: number, dto: Partial<{ title: string; description: string; categoryId: number; categoryName: string; price: number; condition: string; city: string; negotiable: boolean; shipping: boolean; reductionPercent: number; reductionIntervalDays: number; priceReductionEnabled: boolean; minPrice: number | null }>): Promise<Listing> {
     const { data } = await apiClient.put<Listing>(`/listings/${id}`, dto);
     return data;
   },
@@ -40,6 +41,11 @@ export const listingsApi = {
 
   async deactivate(id: number): Promise<Listing> {
     const { data } = await apiClient.post<Listing>(`/listings/${id}/deactivate`);
+    return data;
+  },
+
+  async resume(id: number): Promise<Listing> {
+    const { data } = await apiClient.post<Listing>(`/listings/${id}/resume`);
     return data;
   },
 

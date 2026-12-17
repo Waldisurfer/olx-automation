@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { listingsApi } from '@/api/listingsApi.js';
 import { useNotificationStore } from '@/stores/useNotificationStore.js';
@@ -30,6 +30,23 @@ const showDeleteConfirm = ref(false);
 const showVerify = ref(false);
 const manualPublishDate = ref('');
 const isSavingDate = ref(false);
+const isResuming = ref(false);
+const isSavingReduction = ref(false);
+const reductionEnabled = ref(true);
+const reductionPercentEdit = ref(10);
+const reductionIntervalEdit = ref(14);
+const minPriceEdit = ref('');
+
+function syncReductionForm(current: Listing) {
+  reductionEnabled.value = current.priceReductionEnabled;
+  reductionPercentEdit.value = current.reductionPercent;
+  reductionIntervalEdit.value = current.reductionIntervalDays;
+  minPriceEdit.value = current.minPrice == null ? '' : String(current.minPrice);
+}
+
+watch(listing, (current) => {
+  if (current) syncReductionForm(current);
+});
 
 onMounted(async () => {
   try {
@@ -138,6 +155,56 @@ async function downloadAllPhotos() {
   notif.add(`Pobieranie ${listing.value.photos.length} zdjęć...`, 'info');
 }
 
+async function resume() {
+  if (!listing.value) return;
+  isResuming.value = true;
+  try {
+    const history = listing.value.priceHistory;
+    const resumed = await listingsApi.resume(listing.value.id);
+    listing.value = { ...resumed, priceHistory: history };
+    notif.add('Ogłoszenie wznowione.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isResuming.value = false;
+  }
+}
+
+async function saveReduction() {
+  if (!listing.value) return;
+  const raw = minPriceEdit.value == null ? '' : String(minPriceEdit.value).trim();
+  const minPrice = raw === '' ? null : Number(raw);
+  if (minPrice !== null && (!Number.isFinite(minPrice) || minPrice <= 0 || minPrice >= listing.value.price)) {
+    notif.add('Próg ceny musi być większy od 0 i niższy od aktualnej ceny.', 'error');
+    return;
+  }
+  if (reductionPercentEdit.value < 1 || reductionPercentEdit.value > 50) {
+    notif.add('Obniżka musi być w zakresie 1–50%.', 'error');
+    return;
+  }
+  if (!reductionIntervalEdit.value || reductionIntervalEdit.value < 1) {
+    notif.add('Podaj co ile dni obniżać cenę.', 'error');
+    return;
+  }
+
+  isSavingReduction.value = true;
+  try {
+    const history = listing.value.priceHistory;
+    const updated = await listingsApi.update(listing.value.id, {
+      priceReductionEnabled: reductionEnabled.value,
+      reductionPercent: reductionPercentEdit.value,
+      reductionIntervalDays: reductionIntervalEdit.value,
+      minPrice,
+    });
+    listing.value = { ...updated, priceHistory: history };
+    notif.add('Ustawienia obniżki zapisane.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isSavingReduction.value = false;
+  }
+}
+
 async function savePublishDate() {
   if (!listing.value || !manualPublishDate.value) return;
   isSavingDate.value = true;
@@ -240,8 +307,12 @@ function onRegenerated(result: { title: string; description: string; suggestedCa
         <div class="info-card">
           <div class="info-label">Następna obniżka</div>
           <div class="info-value">
-            {{ listing.nextReductionAt ? new Date(listing.nextReductionAt).toLocaleDateString('pl-PL') : '—' }}
+            {{ !listing.priceReductionEnabled ? 'Wyłączona' : listing.nextReductionAt ? new Date(listing.nextReductionAt).toLocaleDateString('pl-PL') : '—' }}
           </div>
+        </div>
+        <div class="info-card">
+          <div class="info-label">Próg ceny</div>
+          <div class="info-value">{{ listing.minPrice != null ? `${listing.minPrice.toLocaleString('pl-PL')} PLN` : 'Brak' }}</div>
         </div>
         <div class="info-card">
           <div class="info-label">Obniżka co</div>
@@ -251,6 +322,30 @@ function onRegenerated(result: { title: string; description: string; suggestedCa
           <div class="info-label">Opublikowano</div>
           <div class="info-value">{{ listing.publishedAt ? new Date(listing.publishedAt).toLocaleDateString('pl-PL') : '—' }}</div>
         </div>
+      </div>
+
+      <div v-if="listing.status !== 'sold'" class="section reduction-box">
+        <h3>Automatyczna obniżka</h3>
+        <label class="check">
+          <input type="checkbox" v-model="reductionEnabled" />
+          Obniżaj cenę automatycznie
+        </label>
+        <div class="reduction-fields" :class="{ dimmed: !reductionEnabled }">
+          <div class="field">
+            <label>Co ile dni</label>
+            <input v-model.number="reductionIntervalEdit" type="number" min="1" max="90" class="reduction-input" :disabled="!reductionEnabled" />
+          </div>
+          <div class="field">
+            <label>O ile procent</label>
+            <input v-model.number="reductionPercentEdit" type="number" min="1" max="50" class="reduction-input" :disabled="!reductionEnabled" />
+          </div>
+          <div class="field">
+            <label>Nie schodź poniżej (PLN)</label>
+            <input v-model="minPriceEdit" type="number" min="1" step="10" class="reduction-input" placeholder="puste = brak progu" :disabled="!reductionEnabled" />
+          </div>
+        </div>
+        <p class="date-hint">Gdy cena dojdzie do progu, obniżki się zatrzymają. Puste pole zostawia tylko systemowe minimum.</p>
+        <AppButton variant="secondary" :loading="isSavingReduction" @click="saveReduction">Zapisz obniżkę</AppButton>
       </div>
 
       <!-- Description -->
@@ -299,6 +394,15 @@ function onRegenerated(result: { title: string; description: string; suggestedCa
           <div class="tip-item">📸 Min. 3–8 zdjęć ze wszystkich stron, jednolite tło</div>
           <div class="tip-item">🔍 Pokaż wady na zdjęciach — budujesz zaufanie</div>
           <div class="tip-item">⚡ Odpowiadaj na wiadomości w ciągu godziny</div>
+        </div>
+      </div>
+
+      <div v-if="listing.status === 'paused'" class="actions-box">
+        <h3>Ogłoszenie wstrzymane</h3>
+        <p class="date-hint">Wznowienie przywraca ogłoszenie na OLX. Jeśli OLX usunęło je przy pauzie, opublikujemy je ponownie.</p>
+        <div class="danger-actions">
+          <AppButton :loading="isResuming" @click="resume">Wznów</AppButton>
+          <AppButton variant="danger" :loading="isMarkingSold" @click="markSold">Oznacz jako sprzedane</AppButton>
         </div>
       </div>
 
@@ -397,4 +501,14 @@ h3 { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
 .date-input { border: 1px solid #d1d5db; border-radius: 8px; padding: 9px 12px; font-size: 14px; outline: none; }
 .date-input:focus { border-color: #7c3aed; }
 .date-hint { font-size: 12px; color: #6b7280; margin: 0; }
+.reduction-box { background: #f9fafb; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: #374151; cursor: pointer; }
+.reduction-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 12px; font-weight: 600; color: #6b7280; }
+.reduction-input { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; font-size: 14px; outline: none; width: 100%; }
+.reduction-input:focus { border-color: #7c3aed; }
+.reduction-input:disabled { background: #f3f4f6; }
+.dimmed { opacity: 0.55; }
+@media (max-width: 640px) { .reduction-fields { grid-template-columns: 1fr; } }
 </style>
