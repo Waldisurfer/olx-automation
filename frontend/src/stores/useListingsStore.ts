@@ -11,7 +11,7 @@ export const useListingsStore = defineStore('listings', () => {
   const reductionsDue = computed(() => {
     const now = new Date();
     return listings.value.filter(
-      (l) => l.status === 'active' && l.nextReductionAt && new Date(l.nextReductionAt) <= now
+      (l) => l.status === 'active' && l.priceReductionEnabled && l.nextReductionAt && new Date(l.nextReductionAt) <= now
     );
   });
 

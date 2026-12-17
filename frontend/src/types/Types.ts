@@ -48,6 +48,8 @@ export interface Listing {
   aiGeneratedDescription: string;
   reductionPercent: number;
   reductionIntervalDays: number;
+  priceReductionEnabled: boolean;
+  minPrice: number | null;
   nextReductionAt?: string;
   publishedAt?: string;
   soldAt?: string;

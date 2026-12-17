@@ -27,6 +27,8 @@ export const useWizardStore = defineStore('wizard', () => {
   const finalPrice = ref<number>(0);
   const reductionPercent = ref(10);
   const reductionIntervalDays = ref(14);
+  const priceReductionEnabled = ref(true);
+  const minPrice = ref<number | null>(null);
   const condition = ref<import('@/types/Types.js').Condition>('używany_dobry');
   const city = ref('');
   const negotiable = ref(true);
@@ -90,6 +92,8 @@ export const useWizardStore = defineStore('wizard', () => {
     finalPrice.value = 0;
     reductionPercent.value = 10;
     reductionIntervalDays.value = 14;
+    priceReductionEnabled.value = true;
+    minPrice.value = null;
     condition.value = 'używany_dobry';
     city.value = '';
     negotiable.value = true;
@@ -100,6 +104,7 @@ export const useWizardStore = defineStore('wizard', () => {
     currentStep, documentFileIds, documentPreviewUrls, uploadedFileIds, previewUrls, metadata,
     analysisResult, editedTitle, editedDescription, editedCategory,
     priceSuggestion, finalPrice, reductionPercent, reductionIntervalDays,
+    priceReductionEnabled, minPrice,
     condition, city, negotiable, shipping,
     setDocumentResult, setUploadResult, setAnalysisResult, setPriceSuggestion,
     nextStep, prevStep, reset,

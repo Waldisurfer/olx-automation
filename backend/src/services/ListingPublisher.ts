@@ -2,6 +2,8 @@ import { olxApi } from './OlxApiClient.js';
 import { ImageStorageService } from './ImageStorageService.js';
 import { ListingRepository } from '../db/repositories/ListingRepository.js';
 import { PriceHistoryRepository } from '../db/repositories/PriceHistoryRepository.js';
+import { config } from '../config/AppConfig.js';
+import { computeReducedPrice, effectiveFloor } from './priceReduction.js';
 import type { Listing } from '../types/Listing.types.js';
 import type { OlxAdvertResponse } from '../types/OlxApi.types.js';
 
@@ -83,13 +85,45 @@ export const ListingPublisher = {
 
   async markSold(listing: Listing): Promise<void> {
     if (listing.olxAdvertId) {
-      await olxApi
-        .put(`/adverts/${listing.olxAdvertId}/activate`, {})
-        .catch((err: unknown) => {
-          console.warn('OLX markSold activate failed:', err);
-        });
+      await olxApi.delete(`/adverts/${listing.olxAdvertId}`).catch((err: unknown) => {
+        console.warn('OLX markSold deactivate failed:', err);
+      });
     }
     await ListingRepository.markSold(listing.id);
     await PriceHistoryRepository.add(listing.id, listing.price, 'sold');
+  },
+
+  async resume(listing: Listing): Promise<Listing> {
+    if (listing.status !== 'paused') {
+      throw Object.assign(new Error('Wznowić można tylko wstrzymane ogłoszenie.'), { status: 400 });
+    }
+
+    if (listing.olxAdvertId) {
+      try {
+        await olxApi.put(`/adverts/${listing.olxAdvertId}/activate`, {});
+      } catch (err) {
+        console.warn('OLX activate failed, republishing:', err);
+        if (!listing.categoryId) {
+          throw Object.assign(
+            new Error('Nie udało się wznowić ogłoszenia na OLX — brak kategorii.'),
+            { status: 400 },
+          );
+        }
+        return this.publish(listing);
+      }
+    }
+
+    await ListingRepository.setStatus(listing.id, 'active');
+    if (listing.priceReductionEnabled) {
+      const floor = effectiveFloor(listing.minPrice, config.priceReduction.minPricePln);
+      const canDrop = computeReducedPrice(listing.price, listing.reductionPercent, floor) != null;
+      if (canDrop) {
+        await ListingRepository.scheduleNextReduction(listing.id, listing.reductionIntervalDays);
+      }
+    } else {
+      await ListingRepository.clearNextReduction(listing.id);
+    }
+
+    return (await ListingRepository.findById(listing.id))!;
   },
 };
