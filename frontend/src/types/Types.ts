@@ -114,3 +114,64 @@ export interface PhotoAnalysisResult {
   officialUrl?: string;
   estimatedPriceRange?: { min: number; max: number };
 }
+
+export type PhotoQualityIssue = 'blurry' | 'too_dark' | 'item_cut_off' | 'cluttered_background';
+
+export const QUALITY_ISSUE_LABELS: Record<PhotoQualityIssue, string> = {
+  blurry: 'rozmazane',
+  too_dark: 'za ciemne',
+  item_cut_off: 'przedmiot ucięty',
+  cluttered_background: 'zagracone tło',
+};
+
+export interface Shot {
+  id: string;
+  label: string;
+}
+
+export interface PhotoQuality {
+  issues: PhotoQualityIssue[];
+  note: string;
+}
+
+export interface ItemFolder {
+  id: string;
+  name: string;
+  itemType: string;
+  condition: Condition | null;
+  description: string;
+  listingPrice: number | null;
+  floor: number | null;
+  nextPriceDropDate: string | null;
+  photoIds: string[];
+  recommendedPhotoCount: number;
+  shotList: Shot[];
+  coveredShots: string[];
+  missingShots: Shot[];
+  photoQuality: Record<string, PhotoQuality>;
+  groupingSource: 'claude' | 'manual' | 'ungrouped';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntakeBatch {
+  id: string;
+  photoIds: string[];
+  ungroupedPhotoIds: string[];
+  photoQuality: Record<string, PhotoQuality>;
+  groupingStatus: 'grouped' | 'ungrouped' | 'partial';
+  groupingError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntakeResult {
+  batch: IntakeBatch;
+  items: ItemFolder[];
+}
+
+export interface UngroupedPhotos {
+  photoIds: string[];
+  photoQuality: Record<string, PhotoQuality>;
+  batches: IntakeBatch[];
+}

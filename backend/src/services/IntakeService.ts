@@ -1,0 +1,293 @@
+import { v4 as uuidv4 } from 'uuid';
+import { config } from '../config/AppConfig.js';
+import { IntakeBatchRepository } from '../db/repositories/IntakeBatchRepository.js';
+import { ItemFolderRepository } from '../db/repositories/ItemFolderRepository.js';
+import type { Owner } from '../db/repositories/ListingRepository.js';
+import { ownsListing } from '../db/ownership.js';
+import type {
+  GroupingResult,
+  IntakeBatch,
+  ItemFolder,
+  NormalizedGroup,
+  PhotoQuality,
+} from '../types/Item.types.js';
+import { ClaudeVisionService } from './ClaudeVisionService.js';
+import { ImageStorageService } from './ImageStorageService.js';
+import { ItemFolderService } from './ItemFolderService.js';
+import {
+  CLAUDE_FAILED_ERROR,
+  CLAUDE_MISSING_KEY_ERROR,
+  fallbackUngrouped,
+  groupingStatus,
+  mergeChunkGroups,
+  normalizeClaudeGroups,
+  uniqueIds,
+} from './itemGrouping.js';
+import { mergeCoveredShots, missingShots, shotListForItem } from './photoGuidance.js';
+
+const CHUNK_SIZE = 8;
+
+function httpError(status: number, message: string): Error {
+  return Object.assign(new Error(message), { status });
+}
+
+function requireOwner(owner: Owner): Owner {
+  if (!owner.userId && !owner.sessionId) throw httpError(401, 'Zaloguj się albo kontynuuj jako gość.');
+  return owner;
+}
+
+function assertOwned(record: { userId?: number; sessionId?: string } | null, owner: Owner, label: string): void {
+  if (!record || !ownsListing(record, owner)) throw httpError(404, `${label} not found`);
+}
+
+function guidanceFor(group: Pick<NormalizedGroup, 'itemType' | 'name' | 'coveredShots' | 'photoIds' | 'photoQuality'>) {
+  const shot = shotListForItem(group.itemType, group.name);
+  const covered = group.coveredShots;
+  return {
+    recommendedPhotoCount: shot.recommendedPhotoCount,
+    shotList: shot.shots,
+    coveredShots: covered,
+    missingShots: covered.length > 0 ? missingShots(shot.shots, covered) : shot.shots,
+    photoQuality: group.photoQuality,
+  };
+}
+
+async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFolder['groupingSource']): Promise<ItemFolder> {
+  const guidance = guidanceFor(group);
+  const created = await ItemFolderRepository.create({
+    id: uuidv4(),
+    name: group.name,
+    itemType: group.itemType,
+    condition: group.condition,
+    description: '',
+    listingPrice: null,
+    floor: null,
+    nextPriceDropDate: null,
+    photoIds: group.photoIds,
+    recommendedPhotoCount: guidance.recommendedPhotoCount,
+    shotList: guidance.shotList,
+    coveredShots: guidance.coveredShots,
+    missingShots: guidance.missingShots,
+    photoQuality: guidance.photoQuality,
+    groupingSource: source,
+  }, owner);
+  ItemFolderService.writeItem(created);
+  return created;
+}
+
+async function refreshItem(item: ItemFolder): Promise<ItemFolder> {
+  const shot = shotListForItem(item.itemType, item.name);
+  let coveredShots = item.coveredShots;
+  let photoQuality = { ...item.photoQuality };
+
+  if (config.anthropic.apiKey && item.photoIds.length > 0) {
+    try {
+      const assessed = await ClaudeVisionService.assessItemPhotos(item.photoIds.slice(0, CHUNK_SIZE));
+      coveredShots = mergeCoveredShots(coveredShots, assessed.coveredShots);
+      for (const note of assessed.photos) {
+        if (!note.photoId) continue;
+        const issues = note.qualityIssues ?? [];
+        const text = (note.qualityNote ?? '').trim();
+        if (issues.length || text) {
+          photoQuality[note.photoId] = { issues, note: text || photoQuality[note.photoId]?.note || '' };
+        }
+        if (note.coveredShots?.length) coveredShots = mergeCoveredShots(coveredShots, note.coveredShots);
+      }
+    } catch (err) {
+      console.warn('[Intake] Photo assessment failed:', err);
+    }
+  }
+
+  const updated = await ItemFolderRepository.update(item.id, {
+    recommendedPhotoCount: shot.recommendedPhotoCount,
+    shotList: shot.shots,
+    coveredShots,
+    missingShots: coveredShots.length > 0 ? missingShots(shot.shots, coveredShots) : shot.shots,
+    photoQuality,
+  });
+  if (!updated) throw httpError(404, 'Item not found');
+  ItemFolderService.writeItem(updated);
+  return updated;
+}
+
+async function groupWithClaude(fileIds: string[]): Promise<GroupingResult> {
+  const chunkGroups: NormalizedGroup[][] = [];
+  const photoQuality: Record<string, PhotoQuality> = {};
+
+  for (let i = 0; i < fileIds.length; i += CHUNK_SIZE) {
+    const chunk = fileIds.slice(i, i + CHUNK_SIZE);
+    const raw = await ClaudeVisionService.groupIntakePhotos(chunk);
+    const normalized = normalizeClaudeGroups(chunk, raw.groups);
+    chunkGroups.push(normalized.groups);
+    Object.assign(photoQuality, normalized.photoQuality);
+  }
+
+  const groups = mergeChunkGroups(chunkGroups);
+  const claimed = new Set(groups.flatMap((g) => g.photoIds));
+  return {
+    groups,
+    ungroupedPhotoIds: fileIds.filter((id) => !claimed.has(id)),
+    photoQuality,
+    usedClaude: true,
+    error: null,
+  };
+}
+
+export const IntakeService = {
+  async process(fileIds: string[], ownerInput: Owner): Promise<{ batch: IntakeBatch; items: ItemFolder[] }> {
+    const owner = requireOwner(ownerInput);
+    const ids = uniqueIds(fileIds).filter((id) => ImageStorageService.exists(id));
+    if (ids.length === 0) throw httpError(400, 'Brak zdjęć do pogrupowania.');
+    if (ids.length > 60) throw httpError(400, 'Maksymalnie 60 zdjęć w jednej partii.');
+
+    let grouping: GroupingResult;
+    if (!config.anthropic.apiKey) {
+      grouping = fallbackUngrouped(ids, CLAUDE_MISSING_KEY_ERROR);
+    } else {
+      try {
+        grouping = await groupWithClaude(ids);
+        if (grouping.groups.length === 0) {
+          grouping = { ...fallbackUngrouped(ids, CLAUDE_FAILED_ERROR), photoQuality: grouping.photoQuality };
+        }
+      } catch (err) {
+        console.warn('[Intake] Claude grouping failed:', err);
+        grouping = fallbackUngrouped(ids, CLAUDE_FAILED_ERROR);
+      }
+    }
+
+    const items: ItemFolder[] = [];
+    for (const group of grouping.groups) {
+      items.push(await persistItem(group, owner, 'claude'));
+    }
+
+    const batch = await IntakeBatchRepository.create({
+      id: uuidv4(),
+      photoIds: ids,
+      ungroupedPhotoIds: grouping.ungroupedPhotoIds,
+      photoQuality: grouping.photoQuality,
+      groupingStatus: groupingStatus(items.length, grouping.ungroupedPhotoIds.length),
+      groupingError: grouping.error,
+    }, owner);
+
+    return { batch, items };
+  },
+
+  async listItems(ownerInput: Owner): Promise<ItemFolder[]> {
+    return ItemFolderRepository.findAll(requireOwner(ownerInput));
+  },
+
+  async getItem(id: string, ownerInput: Owner): Promise<ItemFolder> {
+    const owner = requireOwner(ownerInput);
+    const item = await ItemFolderRepository.findById(id);
+    assertOwned(item, owner, 'Item');
+    return item!;
+  },
+
+  async latestBatch(ownerInput: Owner): Promise<IntakeBatch | null> {
+    return IntakeBatchRepository.findLatest(requireOwner(ownerInput));
+  },
+
+  async ungroupedPhotos(ownerInput: Owner): Promise<{ photoIds: string[]; photoQuality: Record<string, PhotoQuality>; batches: IntakeBatch[] }> {
+    const owner = requireOwner(ownerInput);
+    const batches = await IntakeBatchRepository.findAll(owner);
+    const photoIds = uniqueIds(batches.flatMap((b) => b.ungroupedPhotoIds));
+    const photoQuality: Record<string, PhotoQuality> = {};
+    for (const batch of batches) Object.assign(photoQuality, batch.photoQuality);
+    return { photoIds, photoQuality, batches };
+  },
+
+  async updateItem(id: string, ownerInput: Owner, patch: { name?: string; itemType?: string; condition?: ItemFolder['condition'] }): Promise<ItemFolder> {
+    const item = await this.getItem(id, ownerInput);
+    const name = patch.name?.trim() || item.name;
+    const itemType = patch.itemType?.trim() || item.itemType || name;
+    const shot = shotListForItem(itemType, name);
+    const updated = await ItemFolderRepository.update(id, {
+      name,
+      itemType,
+      condition: patch.condition === undefined ? item.condition : patch.condition,
+      recommendedPhotoCount: shot.recommendedPhotoCount,
+      shotList: shot.shots,
+      missingShots: item.coveredShots.length > 0 ? missingShots(shot.shots, item.coveredShots) : shot.shots,
+    });
+    if (!updated) throw httpError(404, 'Item not found');
+    ItemFolderService.writeItem(updated);
+    return updated;
+  },
+
+  async addPhotos(id: string, ownerInput: Owner, fileIds: string[]): Promise<ItemFolder> {
+    const item = await this.getItem(id, ownerInput);
+    const extra = uniqueIds(fileIds).filter((photoId) => ImageStorageService.exists(photoId) && !item.photoIds.includes(photoId));
+    if (extra.length === 0) throw httpError(400, 'Brak nowych zdjęć.');
+    const updated = await ItemFolderRepository.update(id, { photoIds: [...item.photoIds, ...extra] });
+    if (!updated) throw httpError(404, 'Item not found');
+    ItemFolderService.writeItem(updated);
+    return refreshItem(updated);
+  },
+
+  async assignPhoto(
+    ownerInput: Owner,
+    payload: { photoId: string; fromItemId?: string | null; toItemId?: string | 'new'; newItemName?: string }
+  ): Promise<{ items: ItemFolder[]; ungroupedPhotoIds: string[] }> {
+    const owner = requireOwner(ownerInput);
+    const photoId = payload.photoId;
+    if (!ImageStorageService.exists(photoId)) throw httpError(404, 'Photo not found');
+
+    if (payload.fromItemId) {
+      const from = await this.getItem(payload.fromItemId, owner);
+      if (!from.photoIds.includes(photoId)) throw httpError(400, 'To zdjęcie nie należy do wskazanego folderu.');
+      const remaining = from.photoIds.filter((id) => id !== photoId);
+      const quality = { ...from.photoQuality };
+      delete quality[photoId];
+      const updatedFrom = await ItemFolderRepository.update(from.id, { photoIds: remaining, photoQuality: quality });
+      if (updatedFrom) ItemFolderService.writeItem(updatedFrom);
+    } else {
+      await this.removeFromUngrouped(owner, photoId);
+    }
+
+    if (payload.toItemId === 'new' || !payload.toItemId) {
+      const name = payload.newItemName?.trim() || 'Nowy przedmiot';
+      await persistItem({
+        name,
+        itemType: name,
+        condition: null,
+        photoIds: [photoId],
+        coveredShots: [],
+        photoQuality: {},
+      }, owner, 'manual');
+    } else {
+      const to = await this.getItem(payload.toItemId, owner);
+      if (!to.photoIds.includes(photoId)) {
+        const updatedTo = await ItemFolderRepository.update(to.id, { photoIds: [...to.photoIds, photoId] });
+        if (updatedTo) {
+          ItemFolderService.writeItem(updatedTo);
+          await refreshItem(updatedTo);
+        }
+      }
+    }
+
+    const items = await ItemFolderRepository.findAll(owner);
+    const ungrouped = await this.ungroupedPhotos(owner);
+    return { items, ungroupedPhotoIds: ungrouped.photoIds };
+  },
+
+  async removeFromUngrouped(owner: Owner, photoId: string): Promise<void> {
+    const batches = await IntakeBatchRepository.findAll(owner);
+    for (const batch of batches) {
+      if (!batch.ungroupedPhotoIds.includes(photoId)) continue;
+      const ungroupedPhotoIds = batch.ungroupedPhotoIds.filter((id) => id !== photoId);
+      await IntakeBatchRepository.update(batch.id, {
+        ungroupedPhotoIds,
+        groupingStatus: groupingStatus(
+          (await ItemFolderRepository.findAll(owner)).length,
+          ungroupedPhotoIds.length
+        ),
+      });
+    }
+  },
+
+  async deleteItem(id: string, ownerInput: Owner): Promise<void> {
+    const item = await this.getItem(id, ownerInput);
+    await ItemFolderRepository.delete(item.id);
+    ItemFolderService.removeItem(item.id);
+  },
+};

@@ -1,0 +1,201 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { itemsApi } from '@/api/itemsApi.js';
+import { useItemsStore } from '@/stores/useItemsStore.js';
+import { useNotificationStore } from '@/stores/useNotificationStore.js';
+import AppButton from '@/components/common/AppButton.vue';
+import LoadingSpinner from '@/components/common/LoadingSpinner.vue';
+import { CONDITION_LABELS, QUALITY_ISSUE_LABELS, type Condition, type ItemFolder } from '@/types/Types.js';
+import { uploadUrl } from '@/utils/urls.js';
+import { photoCountLabel } from '@/utils/photoCount.js';
+
+const route = useRoute();
+const router = useRouter();
+const store = useItemsStore();
+const notif = useNotificationStore();
+
+const item = ref<ItemFolder | null>(null);
+const isLoading = ref(true);
+const isUploading = ref(false);
+const name = ref('');
+const itemType = ref('');
+const condition = ref<Condition | ''>('');
+const moveTarget = ref<Record<string, string>>({});
+
+const otherItems = computed(() => store.items.filter((entry) => entry.id !== item.value?.id));
+
+async function load() {
+  isLoading.value = true;
+  try {
+    await store.fetchAll();
+    item.value = await itemsApi.getById(String(route.params.id));
+    name.value = item.value.name;
+    itemType.value = item.value.itemType;
+    condition.value = item.value.condition ?? '';
+    moveTarget.value = Object.fromEntries(item.value.photoIds.map((id) => [id, '']));
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+    router.push('/dashboard');
+  } finally {
+    isLoading.value = false;
+  }
+}
+
+onMounted(load);
+
+async function saveMeta() {
+  if (!item.value) return;
+  try {
+    item.value = await itemsApi.update(item.value.id, {
+      name: name.value,
+      itemType: itemType.value,
+      condition: condition.value || null,
+    });
+    store.upsert(item.value);
+    notif.add('Zapisano dane przedmiotu.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
+}
+
+async function addPhotos(files: FileList | null) {
+  if (!item.value || !files?.length) return;
+  isUploading.value = true;
+  try {
+    item.value = await itemsApi.addPhotos(item.value.id, Array.from(files));
+    store.upsert(item.value);
+    notif.add('Dodano zdjęcia do folderu.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isUploading.value = false;
+  }
+}
+
+async function movePhoto(photoId: string) {
+  if (!item.value) return;
+  const target = moveTarget.value[photoId];
+  if (!target) return;
+  try {
+    const result = await itemsApi.assign({
+      photoId,
+      fromItemId: item.value.id,
+      toItemId: target === 'new' ? 'new' : target,
+      newItemName: target === 'new' ? 'Nowy przedmiot' : undefined,
+    });
+    store.setItems(result.items);
+    if (target === 'new') {
+      const created = result.items.find((entry) => entry.photoIds.includes(photoId));
+      if (created) router.push(`/items/${created.id}`);
+      return;
+    }
+    await load();
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
+}
+
+function qualityText(photoId: string): string {
+  const quality = item.value?.photoQuality[photoId];
+  if (!quality) return '';
+  if (quality.note) return quality.note;
+  return quality.issues.map((issue) => QUALITY_ISSUE_LABELS[issue]).join(', ');
+}
+</script>
+
+<template>
+  <div class="page">
+    <LoadingSpinner v-if="isLoading" label="Ładowanie folderu..." />
+
+    <template v-else-if="item">
+      <div class="header">
+        <div>
+          <h1>{{ item.name }}</h1>
+          <p class="sub">{{ item.itemType || 'Przedmiot' }} · {{ photoCountLabel(item.photoIds.length) }} · zalecane {{ item.recommendedPhotoCount }}</p>
+        </div>
+        <AppButton variant="ghost" @click="router.push('/dashboard')">← Dashboard</AppButton>
+      </div>
+
+      <section class="card">
+        <h2>Rozpoznany przedmiot</h2>
+        <div class="fields">
+          <label>Nazwa <input v-model="name" /></label>
+          <label>Rodzaj <input v-model="itemType" /></label>
+          <label>Stan
+            <select v-model="condition">
+              <option value="">Nie oceniono</option>
+              <option v-for="(label, key) in CONDITION_LABELS" :key="key" :value="key">{{ label }}</option>
+            </select>
+          </label>
+        </div>
+        <AppButton size="sm" @click="saveMeta">Zapisz</AppButton>
+      </section>
+
+      <section class="card">
+        <h2>Jak fotografować</h2>
+        <p class="sub">Zalecana liczba zdjęć: {{ item.recommendedPhotoCount }}</p>
+        <ul class="shots">
+          <li v-for="shot in item.shotList" :key="shot.id" :class="{ done: item.coveredShots.includes(shot.id) }">
+            {{ shot.label }}
+            <span v-if="item.coveredShots.includes(shot.id)"> — jest</span>
+            <span v-else> — dodaj to ujęcie</span>
+          </li>
+        </ul>
+        <div v-if="item.missingShots.length" class="missing">
+          Brakujące ujęcia: {{ item.missingShots.map((s) => s.label).join(', ') }}.
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="photos-head">
+          <h2>Zdjęcia w folderze</h2>
+          <label class="upload">
+            Dodaj zdjęcia
+            <input type="file" multiple accept="image/*" class="hidden" @change="addPhotos(($event.target as HTMLInputElement).files)" />
+          </label>
+        </div>
+        <p v-if="isUploading" class="sub">Wysyłanie...</p>
+        <div class="photos">
+          <div v-for="id in item.photoIds" :key="id" class="photo">
+            <img :src="uploadUrl(id)" :alt="item.name" />
+            <p v-if="qualityText(id)" class="quality">{{ qualityText(id) }}</p>
+            <div class="move">
+              <select v-model="moveTarget[id]">
+                <option value="">Przenieś...</option>
+                <option v-for="other in otherItems" :key="other.id" :value="other.id">{{ other.name }}</option>
+                <option value="new">Nowy przedmiot z tego zdjęcia</option>
+              </select>
+              <AppButton size="sm" variant="secondary" :disabled="!moveTarget[id]" @click="movePhoto(id)">OK</AppButton>
+            </div>
+          </div>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.page { max-width: 900px; margin: 0 auto; padding: 32px 20px; display: flex; flex-direction: column; gap: 16px; }
+.header { display: flex; justify-content: space-between; gap: 16px; }
+h1 { margin: 0; font-size: 28px; }
+h2 { margin: 0 0 10px; font-size: 18px; }
+.sub { color: #6b7280; font-size: 14px; margin: 4px 0 0; }
+.card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #374151; }
+input, select { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; }
+.shots { margin: 0; padding-left: 18px; }
+.shots li { margin: 4px 0; }
+.shots li.done { color: #047857; }
+.missing { margin-top: 10px; background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 10px; color: #9a3412; font-size: 14px; }
+.photos-head { display: flex; justify-content: space-between; align-items: center; }
+.upload { background: #f3f0ff; color: #7c3aed; border-radius: 8px; padding: 8px 12px; cursor: pointer; font-weight: 600; }
+.hidden { display: none; }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 12px; }
+.photo { min-width: 0; }
+.photo img { width: 100%; height: 140px; object-fit: cover; border-radius: 8px; }
+.quality { font-size: 12px; color: #b45309; margin: 6px 0; }
+.move { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.move select { width: 100%; }
+</style>

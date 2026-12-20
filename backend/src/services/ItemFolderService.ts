@@ -1,0 +1,68 @@
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'fs';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import type { ItemFolder, ItemFolderJson } from '../types/Item.types.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const UPLOADS_DIR = join(__dirname, '../../uploads');
+const ITEMS_DIR = join(__dirname, '../../data/items');
+
+mkdirSync(ITEMS_DIR, { recursive: true });
+
+function itemDir(itemId: string): string {
+  return join(ITEMS_DIR, itemId);
+}
+
+function toJson(item: ItemFolder): ItemFolderJson {
+  return {
+    id: item.id,
+    name: item.name,
+    itemType: item.itemType,
+    condition: item.condition,
+    photoIds: item.photoIds,
+    description: item.description,
+    listingPrice: item.listingPrice,
+    floor: item.floor,
+    nextPriceDropDate: item.nextPriceDropDate,
+    createdAt: item.createdAt,
+    recommendedPhotoCount: item.recommendedPhotoCount,
+    shotList: item.shotList,
+    coveredShots: item.coveredShots,
+    missingShots: item.missingShots,
+    photoQuality: item.photoQuality,
+  };
+}
+
+export const ItemFolderService = {
+  itemsDir(): string {
+    return ITEMS_DIR;
+  },
+
+  folderPath(itemId: string): string {
+    return itemDir(itemId);
+  },
+
+  writeItem(item: ItemFolder): void {
+    const dir = itemDir(item.id);
+    mkdirSync(dir, { recursive: true });
+
+    const keep = new Set(item.photoIds.map((id) => `${id}.jpg`));
+    for (const file of readdirSync(dir)) {
+      if (file === 'item.json') continue;
+      if (!keep.has(file)) unlinkSync(join(dir, file));
+    }
+
+    for (const photoId of item.photoIds) {
+      const src = join(UPLOADS_DIR, `${photoId}.jpg`);
+      const dest = join(dir, `${photoId}.jpg`);
+      if (existsSync(src)) copyFileSync(src, dest);
+    }
+
+    writeFileSync(join(dir, 'item.json'), `${JSON.stringify(toJson(item), null, 2)}\n`, 'utf-8');
+  },
+
+  removeItem(itemId: string): void {
+    const dir = itemDir(itemId);
+    if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+  },
+};

@@ -20,6 +20,7 @@ function logout() {
       <span class="brand" @click="router.push('/dashboard')">OLX Automation</span>
       <div class="links">
         <button @click="router.push('/dashboard')">Dashboard</button>
+        <button @click="router.push('/intake')">Wiele przedmiotów</button>
         <button @click="router.push('/listings/new')">+ Nowe</button>
         <button @click="router.push('/settings')">Ustawienia</button>
         <span class="user-info" v-if="auth.isLoggedIn">{{ auth.user?.email }}</span>

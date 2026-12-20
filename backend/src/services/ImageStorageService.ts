@@ -41,6 +41,10 @@ export const ImageStorageService = {
     return `${config.publicBaseUrl}/uploads/${fileId}.jpg`;
   },
 
+  exists(fileId: string): boolean {
+    return existsSync(join(UPLOADS_DIR, `${fileId}.jpg`));
+  },
+
   delete(fileId: string): void {
     const path = join(UPLOADS_DIR, `${fileId}.jpg`);
     if (existsSync(path)) unlinkSync(path);

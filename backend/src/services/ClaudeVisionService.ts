@@ -6,6 +6,7 @@ import { config } from '../config/AppConfig.js';
 import { WebSearchService } from './WebSearchService.js';
 import type { PhotoAnalysisResult, ItemMetadata, VerificationResult, DocumentExtractResult } from '../types/Claude.types.js';
 import type { Listing } from '../types/Listing.types.js';
+import type { ClaudeGroupInput, ClaudePhotoNote } from '../types/Item.types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const UPLOADS_DIR = join(__dirname, '../../uploads');
@@ -93,6 +94,59 @@ const EXTRACT_TOOL: Anthropic.Tool = {
       additionalInfo: { type: 'string', description: 'Inne istotne informacje z dokumentu' },
     },
     required: [],
+  },
+};
+
+const GROUP_TOOL: Anthropic.Tool = {
+  name: 'group_photos',
+  description: 'Group mixed item photos into separate sale items and judge photo quality',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      groups: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string', description: 'Krótka nazwa przedmiotu po polsku, max 60 znaków' },
+            itemType: { type: 'string', description: 'Czym jest przedmiot, po polsku, np. rower, kurtka, laptop' },
+            condition: {
+              type: 'string',
+              enum: ['nowy', 'używany_dobry', 'używany_dostateczny', 'używany_zły'],
+              description: 'Stan jeśli widać na zdjęciach; pomiń jeśli nie da się ocenić',
+            },
+            photoIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Identyfikatory zdjęć należących do tego przedmiotu — dokładnie te id, które podano przy zdjęciach',
+            },
+            coveredShots: {
+              type: 'array',
+              items: { type: 'string' },
+              description: 'Id ujęć z listy, które już są na zdjęciach tej grupy',
+            },
+            photos: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  photoId: { type: 'string' },
+                  qualityIssues: {
+                    type: 'array',
+                    items: { type: 'string', enum: ['blurry', 'too_dark', 'item_cut_off', 'cluttered_background'] },
+                  },
+                  qualityNote: { type: 'string', description: 'Krótka uwaga po polsku o jakości zdjęcia, albo pusty string' },
+                  coveredShots: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['photoId'],
+              },
+            },
+          },
+          required: ['name', 'itemType', 'photoIds'],
+        },
+      },
+    },
+    required: ['groups'],
   },
 };
 
@@ -360,6 +414,75 @@ Pamiętaj: napisz entuzjastyczny opis który podkreśla zalety produktu. Stan ja
     }
 
     return result;
+  },
+
+  async groupIntakePhotos(fileIds: string[]): Promise<{ groups: ClaudeGroupInput[]; photos: ClaudePhotoNote[] }> {
+    if (!config.anthropic.apiKey) throw new Error('Missing Anthropic API key');
+    if (fileIds.length === 0) return { groups: [], photos: [] };
+
+    const labeled: Array<{ fileId: string; image: Anthropic.ImageBlockParam }> = [];
+    for (const fileId of fileIds) {
+      try {
+        const data = readFileSync(join(UPLOADS_DIR, `${fileId}.jpg`)).toString('base64');
+        labeled.push({
+          fileId,
+          image: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+        });
+      } catch {
+        // skip missing files
+      }
+    }
+    if (labeled.length === 0) throw new Error('No readable photos to group');
+
+    const content: Anthropic.MessageParam['content'] = [];
+    for (const entry of labeled) {
+      content.push(entry.image);
+      content.push({ type: 'text', text: `To zdjęcie ma photoId="${entry.fileId}".` });
+    }
+    content.push({
+      type: 'text',
+      text: `Pogrupuj te zdjęcia w osobne przedmioty na sprzedaż.
+
+Zasady:
+- Jedna grupa = jeden fizyczny przedmiot. Nie łącz różnych rzeczy.
+- Używaj wyłącznie photoId podanych przy zdjęciach.
+- Każde zdjęcie przypisz do najwyżej jednej grupy.
+- Jeśli nie jesteś pewien, zostaw zdjęcie poza grupami.
+- name i itemType pisz po polsku.
+- condition podaj tylko jeśli stan jest widoczny.
+- Oceń jakość każdego zdjęcia: blurry, too_dark, item_cut_off, cluttered_background.
+- coveredShots wybierz z listy pasującej do rodzaju przedmiotu:
+  rower: left_side, right_side, drivetrain, damage, serial
+  ubranie: front, back, label, flaws
+  buty: pair, soles, inside, flaws
+  elektronika: front, back, ports, serial, damage, accessories
+  meble: front, side, back, damage, label
+  inne: front, back, side, details, damage, label`,
+    });
+
+    const response = await client.messages.create({
+      model: config.anthropic.model,
+      max_tokens: 4000,
+      tools: [GROUP_TOOL],
+      tool_choice: { type: 'tool', name: 'group_photos' },
+      system: 'Jesteś asystentem sprzedawcy. Rozdzielasz zdjęcia wielu przedmiotów i oceniasz, jak je sfotografowano. Nie wymyślasz przedmiotów, których nie widać.',
+      messages: [{ role: 'user', content }],
+    });
+
+    const toolUse = response.content.find((b) => b.type === 'tool_use');
+    if (!toolUse || toolUse.type !== 'tool_use') throw new Error('Claude did not return photo groups');
+    const input = toolUse.input as { groups?: ClaudeGroupInput[] };
+    return { groups: input.groups ?? [], photos: (input.groups ?? []).flatMap((g) => g.photos ?? []) };
+  },
+
+  async assessItemPhotos(fileIds: string[]): Promise<{ coveredShots: string[]; photos: ClaudePhotoNote[] }> {
+    if (!config.anthropic.apiKey) throw new Error('Missing Anthropic API key');
+    const grouped = await this.groupIntakePhotos(fileIds);
+    const match = grouped.groups[0];
+    return {
+      coveredShots: match?.coveredShots ?? [],
+      photos: grouped.photos.length ? grouped.photos : grouped.groups.flatMap((g) => g.photos ?? []),
+    };
   },
 };
 

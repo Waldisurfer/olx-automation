@@ -1,0 +1,135 @@
+import { getPool } from '../database.js';
+import type { Owner } from './ListingRepository.js';
+import type { GroupingSource, ItemCondition, ItemFolder, PhotoQuality, Shot } from '../../types/Item.types.js';
+
+function toISO(val: unknown): string | undefined {
+  if (val == null) return undefined;
+  if (val instanceof Date) return val.toISOString();
+  return val as string;
+}
+
+function parseJson<T>(value: unknown, fallback: T): T {
+  if (value == null) return fallback;
+  if (typeof value !== 'string') return value as T;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function rowToItem(row: Record<string, unknown>): ItemFolder {
+  return {
+    id: row.id as string,
+    name: row.name as string,
+    itemType: (row.item_type as string) ?? '',
+    condition: (row.condition as ItemCondition | null) ?? null,
+    description: (row.description as string) ?? '',
+    listingPrice: row.listing_price == null ? null : Number(row.listing_price),
+    floor: row.floor_price == null ? null : Number(row.floor_price),
+    nextPriceDropDate: toISO(row.next_price_drop_at) ?? null,
+    photoIds: parseJson<string[]>(row.photo_ids, []),
+    recommendedPhotoCount: Number(row.recommended_photo_count ?? 6),
+    shotList: parseJson<Shot[]>(row.shot_list, []),
+    coveredShots: parseJson<string[]>(row.covered_shots, []),
+    missingShots: parseJson<Shot[]>(row.missing_shots, []),
+    photoQuality: parseJson<Record<string, PhotoQuality>>(row.photo_quality, {}),
+    groupingSource: (row.grouping_source as GroupingSource) ?? 'manual',
+    createdAt: toISO(row.created_at) ?? '',
+    updatedAt: toISO(row.updated_at) ?? '',
+    userId: row.user_id == null ? undefined : Number(row.user_id),
+    sessionId: (row.session_id as string | null) ?? undefined,
+  };
+}
+
+function ownerClause(owner: Owner | undefined, startIndex: number): { sql: string; values: unknown[]; next: number } {
+  if (owner?.userId) return { sql: `user_id = $${startIndex}`, values: [owner.userId], next: startIndex + 1 };
+  if (owner?.sessionId) return { sql: `session_id = $${startIndex}`, values: [owner.sessionId], next: startIndex + 1 };
+  return { sql: 'user_id IS NULL AND session_id IS NULL', values: [], next: startIndex };
+}
+
+export const ItemFolderRepository = {
+  async findAll(owner?: Owner): Promise<ItemFolder[]> {
+    const clause = ownerClause(owner, 1);
+    const { rows } = await getPool().query(
+      `SELECT * FROM item_folders WHERE ${clause.sql} ORDER BY created_at DESC`,
+      clause.values
+    );
+    return rows.map(rowToItem);
+  },
+
+  async findById(id: string): Promise<ItemFolder | null> {
+    const { rows } = await getPool().query('SELECT * FROM item_folders WHERE id = $1', [id]);
+    return rows.length ? rowToItem(rows[0]) : null;
+  },
+
+  async create(item: Omit<ItemFolder, 'createdAt' | 'updatedAt'>, owner?: Owner): Promise<ItemFolder> {
+    const { rows } = await getPool().query(`
+      INSERT INTO item_folders (
+        id, name, item_type, condition, description, listing_price, floor_price, next_price_drop_at,
+        photo_ids, recommended_photo_count, shot_list, covered_shots, missing_shots, photo_quality,
+        grouping_source, session_id, user_id
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+      RETURNING *
+    `, [
+      item.id,
+      item.name,
+      item.itemType,
+      item.condition,
+      item.description,
+      item.listingPrice,
+      item.floor,
+      item.nextPriceDropDate,
+      JSON.stringify(item.photoIds),
+      item.recommendedPhotoCount,
+      JSON.stringify(item.shotList),
+      JSON.stringify(item.coveredShots),
+      JSON.stringify(item.missingShots),
+      JSON.stringify(item.photoQuality),
+      item.groupingSource,
+      owner?.sessionId ?? null,
+      owner?.userId ?? null,
+    ]);
+    return rowToItem(rows[0]);
+  },
+
+  async update(id: string, patch: Partial<ItemFolder>): Promise<ItemFolder | null> {
+    const fields: string[] = [];
+    const values: unknown[] = [];
+    let i = 1;
+
+    const map: Array<[keyof ItemFolder, string, (v: unknown) => unknown]> = [
+      ['name', 'name', (v) => v],
+      ['itemType', 'item_type', (v) => v],
+      ['condition', 'condition', (v) => v],
+      ['description', 'description', (v) => v],
+      ['listingPrice', 'listing_price', (v) => v],
+      ['floor', 'floor_price', (v) => v],
+      ['nextPriceDropDate', 'next_price_drop_at', (v) => v],
+      ['photoIds', 'photo_ids', (v) => JSON.stringify(v)],
+      ['recommendedPhotoCount', 'recommended_photo_count', (v) => v],
+      ['shotList', 'shot_list', (v) => JSON.stringify(v)],
+      ['coveredShots', 'covered_shots', (v) => JSON.stringify(v)],
+      ['missingShots', 'missing_shots', (v) => JSON.stringify(v)],
+      ['photoQuality', 'photo_quality', (v) => JSON.stringify(v)],
+      ['groupingSource', 'grouping_source', (v) => v],
+    ];
+
+    for (const [key, column, serialize] of map) {
+      if (patch[key] !== undefined) {
+        fields.push(`${column} = $${i++}`);
+        values.push(serialize(patch[key]));
+      }
+    }
+
+    if (fields.length === 0) return this.findById(id);
+    fields.push('updated_at = NOW()');
+    values.push(id);
+    await getPool().query(`UPDATE item_folders SET ${fields.join(', ')} WHERE id = $${i}`, values);
+    return this.findById(id);
+  },
+
+  async delete(id: string): Promise<void> {
+    await getPool().query('DELETE FROM item_folders WHERE id = $1', [id]);
+  },
+};

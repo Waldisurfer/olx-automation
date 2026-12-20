@@ -1,0 +1,52 @@
+import { apiClient } from './ApiClient.js';
+import type { Condition, IntakeResult, ItemFolder, UngroupedPhotos } from '@/types/Types.js';
+
+export const itemsApi = {
+  async list(): Promise<ItemFolder[]> {
+    const { data } = await apiClient.get<ItemFolder[]>('/items');
+    return data;
+  },
+
+  async getById(id: string): Promise<ItemFolder> {
+    const { data } = await apiClient.get<ItemFolder>(`/items/${id}`);
+    return data;
+  },
+
+  async ungrouped(): Promise<UngroupedPhotos> {
+    const { data } = await apiClient.get<UngroupedPhotos>('/items/ungrouped');
+    return data;
+  },
+
+  async processIntake(fileIds: string[]): Promise<IntakeResult> {
+    const { data } = await apiClient.post<IntakeResult>('/intake', { fileIds });
+    return data;
+  },
+
+  async update(id: string, patch: { name?: string; itemType?: string; condition?: Condition | null }): Promise<ItemFolder> {
+    const { data } = await apiClient.patch<ItemFolder>(`/items/${id}`, patch);
+    return data;
+  },
+
+  async addPhotos(id: string, files: File[]): Promise<ItemFolder> {
+    const form = new FormData();
+    files.forEach((f) => form.append('photos', f));
+    const { data } = await apiClient.post<ItemFolder>(`/items/${id}/photos`, form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return data;
+  },
+
+  async assign(payload: {
+    photoId: string;
+    fromItemId?: string | null;
+    toItemId?: string | 'new';
+    newItemName?: string;
+  }): Promise<{ items: ItemFolder[]; ungroupedPhotoIds: string[] }> {
+    const { data } = await apiClient.post('/items/assign', payload);
+    return data;
+  },
+
+  async remove(id: string): Promise<void> {
+    await apiClient.delete(`/items/${id}`);
+  },
+};

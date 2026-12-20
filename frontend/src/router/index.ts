@@ -8,6 +8,8 @@ const router = createRouter({
     { path: '/', redirect: '/dashboard' },
     { path: '/dashboard', component: () => import('@/views/DashboardView.vue'), meta: { requiresAuth: true } },
     { path: '/listings/new', component: () => import('@/views/NewListingView.vue'), meta: { requiresAuth: true } },
+    { path: '/intake', component: () => import('@/views/BulkIntakeView.vue'), meta: { requiresAuth: true } },
+    { path: '/items/:id', component: () => import('@/views/ItemFolderView.vue'), meta: { requiresAuth: true } },
     { path: '/listings/:id', component: () => import('@/views/ListingDetailView.vue'), meta: { requiresAuth: true } },
     { path: '/settings', component: () => import('@/views/SettingsView.vue'), meta: { requiresAuth: true } },
   ],
