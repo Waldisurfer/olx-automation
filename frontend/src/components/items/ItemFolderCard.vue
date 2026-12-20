@@ -27,9 +27,10 @@ const shippingLabel = computed(() => {
     <div class="body">
       <h3 class="title">{{ item.name }}</h3>
       <p class="meta">{{ item.itemType || 'Przedmiot' }} · {{ photoCountLabel(item.photoIds.length) }}</p>
-      <p v-if="item.listingPrice != null" class="price">{{ item.listingPrice }} PLN</p>
+      <p v-if="item.status === 'sold'" class="sold">Sprzedane{{ item.salePrice != null ? ` · ${item.salePrice} PLN` : '' }}</p>
+      <p v-else-if="item.listingPrice != null" class="price">{{ item.listingPrice }} PLN</p>
       <p v-if="shippingLabel" class="meta">{{ shippingLabel }}</p>
-      <p v-if="item.nextPriceDropDate" class="meta">Obniżka: {{ new Date(item.nextPriceDropDate).toLocaleDateString('pl-PL') }}</p>
+      <p v-if="item.status !== 'sold' && item.nextPriceDropDate" class="meta">Obniżka: {{ new Date(item.nextPriceDropDate).toLocaleDateString('pl-PL') }}</p>
       <p v-if="item.missingShots.length" class="missing">Brakuje {{ item.missingShots.length }} ujęć</p>
     </div>
   </div>
@@ -45,5 +46,6 @@ const shippingLabel = computed(() => {
 .title { font-size: 15px; font-weight: 700; margin: 0 0 4px; }
 .meta { margin: 0; font-size: 12px; color: #6b7280; }
 .price { margin: 6px 0 0; font-size: 14px; font-weight: 700; color: #6d28d9; }
+.sold { margin: 6px 0 0; font-size: 14px; font-weight: 700; color: #047857; }
 .missing { margin: 6px 0 0; font-size: 12px; color: #b45309; }
 </style>

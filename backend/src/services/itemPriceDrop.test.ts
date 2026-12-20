@@ -6,6 +6,7 @@ import {
   ensureNextPriceDropDate,
   floorDecision,
   isAtFloor,
+  isDueForScheduledDrop,
   nextPriceDropDateFrom,
 } from './itemPriceDrop.js';
 
@@ -32,6 +33,23 @@ test('sets the next drop date 30 days later when a listing price appears', () =>
   assert.equal(ensureNextPriceDropDate(140, null, now), expected);
   assert.equal(ensureNextPriceDropDate(140, '2027-01-01T00:00:00.000Z', now), '2027-01-01T00:00:00.000Z');
   assert.equal(ensureNextPriceDropDate(null, null, now), null);
+});
+
+test('excludes a sold item from the scheduled drop job even when the drop date has passed', () => {
+  const now = new Date('2026-12-21T12:00:00.000Z');
+  const dueDate = '2026-12-01T12:00:00.000Z';
+
+  assert.equal(isDueForScheduledDrop({
+    status: 'active',
+    listingPrice: 140,
+    nextPriceDropDate: dueDate,
+  }, now), true);
+
+  assert.equal(isDueForScheduledDrop({
+    status: 'sold',
+    listingPrice: 140,
+    nextPriceDropDate: dueDate,
+  }, now), false);
 });
 
 test('suggests a lower price for a bulky item only as a seller decision', () => {

@@ -43,6 +43,16 @@ export function isDropDue(nextPriceDropDate: string | null | undefined, now: Dat
   return !Number.isNaN(date.getTime()) && date.getTime() <= now.getTime();
 }
 
+/** Sold items leave the drop job even if a drop date is still stored. */
+export function isDueForScheduledDrop(
+  item: Pick<ItemFolder, 'status' | 'listingPrice' | 'nextPriceDropDate'>,
+  now: Date = new Date(),
+): boolean {
+  if (item.status === 'sold') return false;
+  if (item.listingPrice == null) return false;
+  return isDropDue(item.nextPriceDropDate, now);
+}
+
 export function isAtFloor(listingPrice: number | null | undefined, floor: number | null | undefined): boolean {
   if (listingPrice == null || floor == null) return false;
   if (!Number.isFinite(listingPrice) || !Number.isFinite(floor)) return false;

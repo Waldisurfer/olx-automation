@@ -14,6 +14,8 @@ export type ShippingAdvice = 'shipping' | 'pickup' | 'either';
 
 export type ItemSaleStatus = 'active' | 'sold';
 
+export type SaleMarketplace = 'olx' | 'allegro' | 'vinted' | 'local' | 'other';
+
 export interface PriceDropRecord {
   oldPrice: number;
   newPrice: number;
@@ -51,6 +53,9 @@ export interface ItemFolder {
   floor: number | null;
   nextPriceDropDate: string | null;
   status: ItemSaleStatus;
+  salePrice: number | null;
+  soldAt: string | null;
+  marketplace: SaleMarketplace | null;
   shippingAdvice: ShippingAdvice | null;
   shippingReason: string | null;
   shippingChoice: ShippingAdvice | null;
@@ -137,6 +142,9 @@ export interface ItemFolderJson {
   floor: number | null;
   nextPriceDropDate: string | null;
   status: ItemSaleStatus;
+  salePrice: number | null;
+  soldAt: string | null;
+  marketplace: SaleMarketplace | null;
   shippingAdvice: ShippingAdvice | null;
   shippingReason: string | null;
   shippingChoice: ShippingAdvice | null;

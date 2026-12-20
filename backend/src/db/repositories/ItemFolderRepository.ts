@@ -9,9 +9,11 @@ import type {
   PriceBasis,
   PriceComp,
   PriceDropRecord,
+  SaleMarketplace,
   ShippingAdvice,
   Shot,
 } from '../../types/Item.types.js';
+import { parseSaleMarketplace } from '../../services/itemSales.js';
 
 function toISO(val: unknown): string | undefined {
   if (val == null) return undefined;
@@ -46,6 +48,9 @@ function rowToItem(row: Record<string, unknown>): ItemFolder {
     floor: row.floor_price == null ? null : Number(row.floor_price),
     nextPriceDropDate: toISO(row.next_price_drop_at) ?? null,
     status: row.status === 'sold' ? 'sold' : 'active',
+    salePrice: row.sale_price == null ? null : Number(row.sale_price),
+    soldAt: toISO(row.sold_at) ?? null,
+    marketplace: parseSaleMarketplace(row.marketplace) as SaleMarketplace | null,
     shippingAdvice: parseAdvice(row.shipping_advice),
     shippingReason: (row.shipping_reason as string | null) ?? null,
     shippingChoice: parseAdvice(row.shipping_choice),
@@ -111,13 +116,13 @@ export const ItemFolderRepository = {
     const { rows } = await getPool().query(`
       INSERT INTO item_folders (
         id, name, item_type, condition, listing_title, description, listing_price, floor_price, next_price_drop_at,
-        status, shipping_advice, shipping_reason, shipping_choice, shipping_overridden,
+        status, sale_price, sold_at, marketplace, shipping_advice, shipping_reason, shipping_choice, shipping_overridden,
         needs_decision, decision_note, suggested_price, suggested_action, price_drop_history,
         price_basis, price_window_days, price_note, comps, draft_note, researched_at,
         photo_ids, recommended_photo_count, shot_list, covered_shots, missing_shots, photo_quality,
         grouping_source, session_id, user_id
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37
       )
       RETURNING *
     `, [
@@ -131,6 +136,9 @@ export const ItemFolderRepository = {
       item.floor,
       item.nextPriceDropDate,
       item.status ?? 'active',
+      item.salePrice ?? null,
+      item.soldAt ?? null,
+      item.marketplace ?? null,
       item.shippingAdvice,
       item.shippingReason,
       item.shippingChoice,
@@ -174,6 +182,9 @@ export const ItemFolderRepository = {
       ['floor', 'floor_price', (v) => v],
       ['nextPriceDropDate', 'next_price_drop_at', (v) => v],
       ['status', 'status', (v) => v],
+      ['salePrice', 'sale_price', (v) => v],
+      ['soldAt', 'sold_at', (v) => v],
+      ['marketplace', 'marketplace', (v) => v],
       ['shippingAdvice', 'shipping_advice', (v) => v],
       ['shippingReason', 'shipping_reason', (v) => v],
       ['shippingChoice', 'shipping_choice', (v) => v],

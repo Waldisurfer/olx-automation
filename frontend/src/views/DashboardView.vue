@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, computed } from 'vue';
+import { onMounted, computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { useListingsStore } from '@/stores/useListingsStore.js';
 import { useItemsStore } from '@/stores/useItemsStore.js';
+import { itemsApi } from '@/api/itemsApi.js';
 import ListingCard from '@/components/listing/ListingCard.vue';
 import ItemFolderCard from '@/components/items/ItemFolderCard.vue';
 import AppButton from '@/components/common/AppButton.vue';
@@ -12,10 +13,16 @@ import { uploadUrl } from '@/utils/urls.js';
 const store = useListingsStore();
 const itemsStore = useItemsStore();
 const router = useRouter();
+const earnedTotal = ref(0);
 
 onMounted(() => {
   store.fetchAll();
   itemsStore.fetchAll();
+  itemsApi.sales().then((ledger) => {
+    earnedTotal.value = ledger.total;
+  }).catch(() => {
+    earnedTotal.value = 0;
+  });
 });
 
 const active = computed(() => store.listings.filter((l) => l.status === 'active'));
@@ -49,6 +56,14 @@ const itemReminders = computed(() => itemsStore.items.filter((item) => {
         <AppButton @click="router.push('/listings/new')">+ Nowe ogłoszenie</AppButton>
       </div>
     </div>
+
+    <section class="earnings">
+      <div>
+        <p class="earnings-label">Zarobione ze sprzedaży</p>
+        <p class="earnings-value">{{ earnedTotal.toLocaleString('pl-PL') }} PLN</p>
+      </div>
+      <AppButton size="sm" variant="secondary" @click="router.push('/sales')">Zobacz sprzedaże</AppButton>
+    </section>
 
     <section class="items-section">
       <div class="items-head">
@@ -142,6 +157,9 @@ const itemReminders = computed(() => itemsStore.items.filter((item) => {
 .dashboard { max-width: 1000px; margin: 0 auto; padding: 32px 20px; }
 .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 28px; gap: 12px; }
 .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.earnings { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: #f3f0ff; border: 1px solid #ddd6fe; border-radius: 12px; padding: 16px; margin-bottom: 20px; }
+.earnings-label { margin: 0; color: #6d28d9; font-size: 13px; font-weight: 600; }
+.earnings-value { margin: 4px 0 0; font-size: 24px; font-weight: 700; color: #5b21b6; }
 .items-section { margin-bottom: 28px; }
 .items-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .hint { color: #6b7280; font-size: 14px; }

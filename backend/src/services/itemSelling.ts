@@ -7,6 +7,7 @@ import {
   floorDecision,
   isAtFloor,
   isDropDue,
+  isDueForScheduledDrop,
   nextPriceDropDateFrom,
 } from './itemPriceDrop.js';
 import { recommendShipping } from './shippingAdvice.js';
@@ -52,6 +53,7 @@ export function sellingPatchFor(
 }
 
 export async function persistSellingFields(item: ItemFolder, now: Date = new Date()): Promise<ItemFolder> {
+  if (item.status === 'sold') return item;
   const patch = sellingPatchFor(item, now);
   const changed = (Object.keys(patch) as Array<keyof ItemFolder>).some((key) => item[key] !== patch[key]);
   if (!changed) return item;
@@ -62,15 +64,20 @@ export async function persistSellingFields(item: ItemFolder, now: Date = new Dat
 }
 
 export async function applyDueDrop(item: ItemFolder, now: Date = new Date()): Promise<ItemFolder> {
-  if (item.status === 'sold' || item.listingPrice == null) return item;
-  if (!isDropDue(item.nextPriceDropDate, now)) return persistSellingFields(item, now);
+  if (item.status === 'sold') return item;
+  if (!isDueForScheduledDrop(item, now)) {
+    if (item.listingPrice == null) return item;
+    return persistSellingFields(item, now);
+  }
 
-  const result = applyItemPriceDrop(item.listingPrice, item.floor);
+  const currentPrice = item.listingPrice;
+  if (currentPrice == null) return item;
+  const result = applyItemPriceDrop(currentPrice, item.floor);
   const history: PriceDropRecord[] = [...(item.priceDropHistory ?? [])];
 
   if (result.kind === 'dropped') {
     history.push({
-      oldPrice: item.listingPrice,
+      oldPrice: currentPrice,
       newPrice: result.newPrice,
       droppedAt: now.toISOString(),
       reason: 'auto_drop',
@@ -105,10 +112,10 @@ export async function applyDueDrop(item: ItemFolder, now: Date = new Date()): Pr
 
   const decision = floorDecision(item);
   const last = history[history.length - 1];
-  if (!(item.needsDecision && last?.reason === 'floor_hold' && last.oldPrice === item.listingPrice)) {
+  if (!(item.needsDecision && last?.reason === 'floor_hold' && last.oldPrice === currentPrice)) {
     history.push({
-      oldPrice: item.listingPrice,
-      newPrice: item.listingPrice,
+      oldPrice: currentPrice,
+      newPrice: currentPrice,
       droppedAt: now.toISOString(),
       reason: 'floor_hold',
     });

@@ -51,6 +51,22 @@ itemRouter.get('/:id', async (req: AuthRequest, res, next) => {
   }
 });
 
+itemRouter.post('/:id/mark-sold', async (req: AuthRequest, res, next) => {
+  try {
+    const parsed = z.object({
+      salePrice: z.number().positive(),
+      marketplace: z.enum(['olx', 'allegro', 'vinted', 'local', 'other']).nullable().optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Potwierdź albo wpisz cenę sprzedaży w PLN.' });
+      return;
+    }
+    res.json(await IntakeService.markSold(req.params.id, ownerOf(req), parsed.data));
+  } catch (err) {
+    next(err);
+  }
+});
+
 itemRouter.patch('/:id', async (req: AuthRequest, res, next) => {
   try {
     const body = z.object({

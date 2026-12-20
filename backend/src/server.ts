@@ -12,6 +12,7 @@ import { listingRouter } from './routes/listingRoutes.js';
 import { categoryRouter } from './routes/categoryRoutes.js';
 import { itemRouter } from './routes/itemRoutes.js';
 import { intakeRouter } from './routes/intakeRoutes.js';
+import { saleRouter } from './routes/saleRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +52,7 @@ export function createServer() {
   app.use('/api/categories', categoryRouter);
   app.use('/api/intake', intakeRouter);
   app.use('/api/items', itemRouter);
+  app.use('/api/sales', saleRouter);
 
   app.use(notFound);
   app.use(errorHandler);

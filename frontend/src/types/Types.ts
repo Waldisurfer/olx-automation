@@ -138,6 +138,15 @@ export type PriceBasis = 'sales' | 'asking';
 export type CompKind = 'sold' | 'asking';
 export type ShippingAdvice = 'shipping' | 'pickup' | 'either';
 export type ItemSaleStatus = 'active' | 'sold';
+export type SaleMarketplace = 'olx' | 'allegro' | 'vinted' | 'local' | 'other';
+
+export const MARKETPLACE_LABELS: Record<SaleMarketplace, string> = {
+  olx: 'OLX',
+  allegro: 'Allegro',
+  vinted: 'Vinted',
+  local: 'Lokalnie',
+  other: 'Inne',
+};
 
 export const SHIPPING_LABELS: Record<ShippingAdvice, string> = {
   shipping: 'Wysyłka',
@@ -172,6 +181,9 @@ export interface ItemFolder {
   floor: number | null;
   nextPriceDropDate: string | null;
   status: ItemSaleStatus;
+  salePrice: number | null;
+  soldAt: string | null;
+  marketplace: SaleMarketplace | null;
   shippingAdvice: ShippingAdvice | null;
   shippingReason: string | null;
   shippingChoice: ShippingAdvice | null;
@@ -218,4 +230,18 @@ export interface UngroupedPhotos {
   photoIds: string[];
   photoQuality: Record<string, PhotoQuality>;
   batches: IntakeBatch[];
+}
+
+export interface ItemSale {
+  id: string;
+  itemId: string;
+  title: string;
+  salePrice: number;
+  soldAt: string;
+  marketplace: SaleMarketplace | null;
+}
+
+export interface SalesLedger {
+  sales: ItemSale[];
+  total: number;
 }

@@ -6,7 +6,7 @@ import { useItemsStore } from '@/stores/useItemsStore.js';
 import { useNotificationStore } from '@/stores/useNotificationStore.js';
 import AppButton from '@/components/common/AppButton.vue';
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue';
-import { CONDITION_LABELS, QUALITY_ISSUE_LABELS, SHIPPING_LABELS, type Condition, type ItemFolder, type ShippingAdvice } from '@/types/Types.js';
+import { CONDITION_LABELS, MARKETPLACE_LABELS, QUALITY_ISSUE_LABELS, SHIPPING_LABELS, type Condition, type ItemFolder, type SaleMarketplace, type ShippingAdvice } from '@/types/Types.js';
 import { uploadUrl } from '@/utils/urls.js';
 import { photoCountLabel } from '@/utils/photoCount.js';
 
@@ -26,6 +26,9 @@ const listingPrice = ref('');
 const listingTitle = ref('');
 const description = ref('');
 const shippingChoice = ref<ShippingAdvice | ''>('');
+const salePrice = ref('');
+const marketplace = ref<SaleMarketplace | ''>('');
+const isMarkingSold = ref(false);
 const moveTarget = ref<Record<string, string>>({});
 
 const otherItems = computed(() => store.items.filter((entry) => entry.id !== item.value?.id));
@@ -42,6 +45,8 @@ async function load() {
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
     shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
+    salePrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    marketplace.value = item.value.marketplace ?? '';
     moveTarget.value = Object.fromEntries(item.value.photoIds.map((id) => [id, '']));
   } catch (e) {
     notif.add((e as Error).message, 'error');
@@ -78,6 +83,9 @@ async function researchPrice() {
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
     shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
+    if (item.value.status !== 'sold') {
+      salePrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    }
     if (item.value.listingPrice == null) {
       notif.add(item.value.priceNote || 'Nie udało się ustalić ceny.', 'info');
     } else if (item.value.draftNote) {
@@ -110,6 +118,9 @@ async function saveListing() {
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
     shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
+    if (item.value.status !== 'sold') {
+      salePrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    }
     notif.add('Zapisano cenę i szkic.', 'success');
   } catch (e) {
     notif.add((e as Error).message, 'error');
@@ -179,6 +190,28 @@ async function acceptPickupOnly() {
     notif.add('Ustawiono sam odbiór osobisty.', 'success');
   } catch (e) {
     notif.add((e as Error).message, 'error');
+  }
+}
+
+async function markSold() {
+  if (!item.value) return;
+  const parsed = Number(salePrice.value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    notif.add('Potwierdź albo wpisz cenę sprzedaży w PLN.', 'error');
+    return;
+  }
+  isMarkingSold.value = true;
+  try {
+    item.value = await itemsApi.markSold(item.value.id, {
+      salePrice: parsed,
+      marketplace: marketplace.value || null,
+    });
+    store.upsert(item.value);
+    notif.add('Zapisano sprzedaż.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isMarkingSold.value = false;
   }
 }
 
@@ -282,7 +315,7 @@ function qualityText(photoId: string): string {
 
         <div class="selling">
           <h3>Sprzedaż</h3>
-          <p><strong>Następna obniżka:</strong> {{ formatDropDate(item.nextPriceDropDate) }}</p>
+          <p v-if="item.status !== 'sold'"><strong>Następna obniżka:</strong> {{ formatDropDate(item.nextPriceDropDate) }}</p>
           <p v-if="item.shippingAdvice">
             <strong>Rada:</strong> {{ SHIPPING_LABELS[item.shippingAdvice] }}
             <span v-if="item.shippingReason"> — {{ item.shippingReason }}</span>
@@ -299,7 +332,32 @@ function qualityText(photoId: string): string {
           <p v-if="item.shippingOverridden" class="sub">Wybrano ręcznie. Rada aplikacji: {{ item.shippingAdvice ? SHIPPING_LABELS[item.shippingAdvice] : 'brak' }}.</p>
           <AppButton size="sm" variant="secondary" @click="saveShipping">Zapisz sposób sprzedaży</AppButton>
 
-          <div v-if="item.needsDecision" class="note decision">
+          <div v-if="item.status === 'sold'" class="sold-box">
+            <h3>Sprzedane</h3>
+            <p><strong>Cena sprzedaży:</strong> {{ item.salePrice == null ? 'brak' : `${item.salePrice} PLN` }}</p>
+            <p><strong>Data:</strong> {{ item.soldAt ? formatDropDate(item.soldAt) : 'brak' }}</p>
+            <p><strong>Marketplace:</strong> {{ item.marketplace ? MARKETPLACE_LABELS[item.marketplace] : 'nie wybrano' }}</p>
+          </div>
+          <div v-else class="sold-box">
+            <h3>Oznacz jako sprzedane</h3>
+            <p class="sub">Cena jest wstępnie ustawiona na aktualną cenę wystawienia. Potwierdź ją albo popraw przed zapisaniem.</p>
+            <label>Cena sprzedaży (PLN)
+              <input v-model="salePrice" inputmode="decimal" />
+            </label>
+            <label>Marketplace
+              <select v-model="marketplace">
+                <option value="">Nie wybrano</option>
+                <option value="olx">OLX</option>
+                <option value="allegro">Allegro</option>
+                <option value="vinted">Vinted</option>
+                <option value="local">Lokalnie</option>
+                <option value="other">Inne</option>
+              </select>
+            </label>
+            <AppButton size="sm" :loading="isMarkingSold" @click="markSold">Potwierdź sprzedaż</AppButton>
+          </div>
+
+          <div v-if="item.needsDecision && item.status !== 'sold'" class="note decision">
             <p>{{ item.decisionNote }}</p>
             <div class="decision-actions">
               <AppButton v-if="item.suggestedPrice != null" size="sm" @click="acceptSuggestedPrice">
@@ -400,6 +458,8 @@ input, select, textarea { border: 1px solid #d1d5db; border-radius: 8px; padding
 .selling p { margin: 0; }
 .decision { width: 100%; }
 .decision-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.sold-box { width: 100%; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.sold-box h3 { margin: 8px 0 0; font-size: 15px; }
 .history { width: 100%; }
 .history ul { margin: 0; padding-left: 18px; }
 .history li { margin: 4px 0; font-size: 14px; }

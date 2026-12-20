@@ -18,7 +18,14 @@ import { MarketLookupService } from './MarketLookupService.js';
 import { persistSellingFields } from './itemSelling.js';
 import { recommendShipping } from './shippingAdvice.js';
 import { ensureNextPriceDropDate, nextPriceDropDateFrom } from './itemPriceDrop.js';
-import type { ShippingAdvice } from '../types/Item.types.js';
+import type { SaleMarketplace, ShippingAdvice } from '../types/Item.types.js';
+import { SaleRepository } from '../db/repositories/SaleRepository.js';
+import {
+  confirmedSalesTotal,
+  parseConfirmedSalePrice,
+  parseSaleMarketplace,
+  saleTitle,
+} from './itemSales.js';
 import {
   CLAUDE_FAILED_ERROR,
   CLAUDE_MISSING_KEY_ERROR,
@@ -78,6 +85,9 @@ async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFol
     floor: null,
     nextPriceDropDate: null,
     status: 'active',
+    salePrice: null,
+    soldAt: null,
+    marketplace: null,
     shippingAdvice: shipping.advice,
     shippingReason: shipping.reason,
     shippingChoice: shipping.advice,
@@ -289,7 +299,9 @@ export const IntakeService = {
     const itemType = patch.itemType?.trim() || item.itemType || name;
     const shot = shotListForItem(itemType, name);
     let listingPrice = patch.listingPrice === undefined ? item.listingPrice : patch.listingPrice;
-    let nextPriceDropDate = ensureNextPriceDropDate(listingPrice, item.nextPriceDropDate);
+    let nextPriceDropDate = item.status === 'sold'
+      ? item.nextPriceDropDate
+      : ensureNextPriceDropDate(listingPrice, item.nextPriceDropDate);
     let needsDecision = item.needsDecision;
     let decisionNote = item.decisionNote;
     let suggestedPrice = item.suggestedPrice;
@@ -331,6 +343,10 @@ export const IntakeService = {
       decisionNote = null;
       suggestedPrice = null;
       suggestedAction = null;
+    }
+
+    if (patch.status === 'sold' && item.status !== 'sold') {
+      throw httpError(400, 'Aby oznaczyć przedmiot jako sprzedany, potwierdź cenę sprzedaży.');
     }
 
     if (status === 'sold') {
@@ -431,6 +447,55 @@ export const IntakeService = {
         ),
       });
     }
+  },
+
+  async markSold(
+    id: string,
+    ownerInput: Owner,
+    payload: { salePrice: unknown; marketplace?: unknown },
+  ): Promise<ItemFolder> {
+    const owner = requireOwner(ownerInput);
+    const item = await this.getItem(id, owner);
+    if (item.status === 'sold') throw httpError(409, 'Ten przedmiot jest już oznaczony jako sprzedany.');
+
+    const salePrice = parseConfirmedSalePrice(payload.salePrice);
+    if (salePrice == null) throw httpError(400, 'Potwierdź albo wpisz cenę sprzedaży w PLN.');
+
+    if (payload.marketplace != null && payload.marketplace !== '' && parseSaleMarketplace(payload.marketplace) == null) {
+      throw httpError(400, 'Wybierz marketplace: OLX, Allegro, Vinted, lokalnie albo inne.');
+    }
+    const marketplace: SaleMarketplace | null = parseSaleMarketplace(payload.marketplace);
+    const soldAt = new Date().toISOString();
+    const title = saleTitle(item);
+
+    await SaleRepository.create({
+      id: uuidv4(),
+      itemId: item.id,
+      title,
+      salePrice,
+      soldAt,
+      marketplace,
+    }, owner);
+
+    const updated = await ItemFolderRepository.update(item.id, {
+      status: 'sold',
+      salePrice,
+      soldAt,
+      marketplace,
+      nextPriceDropDate: null,
+      needsDecision: false,
+      decisionNote: null,
+      suggestedPrice: null,
+      suggestedAction: null,
+    });
+    if (!updated) throw httpError(404, 'Item not found');
+    ItemFolderService.writeItem(updated);
+    return updated;
+  },
+
+  async listSales(ownerInput: Owner): Promise<{ sales: Awaited<ReturnType<typeof SaleRepository.findAll>>; total: number }> {
+    const sales = await SaleRepository.findAll(requireOwner(ownerInput));
+    return { sales, total: confirmedSalesTotal(sales) };
   },
 
   async deleteItem(id: string, ownerInput: Owner): Promise<void> {

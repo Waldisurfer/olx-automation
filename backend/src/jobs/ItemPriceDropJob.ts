@@ -1,9 +1,10 @@
 import cron from 'node-cron';
 import { ItemFolderRepository } from '../db/repositories/ItemFolderRepository.js';
 import { applyDueDrop } from '../services/itemSelling.js';
+import { isDueForScheduledDrop } from '../services/itemPriceDrop.js';
 
 export async function runDueItemPriceDrops(now: Date = new Date()): Promise<{ checked: number; dropped: number; held: number }> {
-  const due = await ItemFolderRepository.findDueForDrop();
+  const due = (await ItemFolderRepository.findDueForDrop()).filter((item) => isDueForScheduledDrop(item, now));
   let dropped = 0;
   let held = 0;
 
