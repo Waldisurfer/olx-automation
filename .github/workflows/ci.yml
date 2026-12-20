@@ -26,7 +26,7 @@ jobs:
         run: npx tsc --noEmit -p backend/tsconfig.json
 
       - name: Type check frontend
-        run: npx tsc --noEmit -p frontend/tsconfig.json
+        run: npx vue-tsc --noEmit -p frontend/tsconfig.json
 
       - name: Test backend
         run: npm test --workspace=backend
