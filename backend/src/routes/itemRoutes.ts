@@ -60,6 +60,11 @@ itemRouter.patch('/:id', async (req: AuthRequest, res, next) => {
       listingTitle: z.string().max(70).optional(),
       description: z.string().max(4000).optional(),
       listingPrice: z.number().positive().nullable().optional(),
+      shippingChoice: z.enum(['shipping', 'pickup', 'either']).nullable().optional(),
+      shippingOverridden: z.boolean().optional(),
+      status: z.enum(['active', 'sold']).optional(),
+      acceptSuggestedPrice: z.boolean().optional(),
+      acceptPickupOnly: z.boolean().optional(),
     }).parse(req.body);
     res.json(await IntakeService.updateItem(req.params.id, ownerOf(req), body));
   } catch (err) {

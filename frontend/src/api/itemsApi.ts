@@ -1,5 +1,5 @@
 import { apiClient } from './ApiClient.js';
-import type { Condition, IntakeResult, ItemFolder, UngroupedPhotos } from '@/types/Types.js';
+import type { Condition, IntakeResult, ItemFolder, ShippingAdvice, UngroupedPhotos } from '@/types/Types.js';
 
 export const itemsApi = {
   async list(): Promise<ItemFolder[]> {
@@ -29,6 +29,11 @@ export const itemsApi = {
     listingTitle?: string;
     description?: string;
     listingPrice?: number | null;
+    shippingChoice?: ShippingAdvice | null;
+    shippingOverridden?: boolean;
+    status?: ItemFolder['status'];
+    acceptSuggestedPrice?: boolean;
+    acceptPickupOnly?: boolean;
   }): Promise<ItemFolder> {
     const { data } = await apiClient.patch<ItemFolder>(`/items/${id}`, patch);
     return data;

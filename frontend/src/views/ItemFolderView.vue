@@ -6,7 +6,7 @@ import { useItemsStore } from '@/stores/useItemsStore.js';
 import { useNotificationStore } from '@/stores/useNotificationStore.js';
 import AppButton from '@/components/common/AppButton.vue';
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue';
-import { CONDITION_LABELS, QUALITY_ISSUE_LABELS, type Condition, type ItemFolder } from '@/types/Types.js';
+import { CONDITION_LABELS, QUALITY_ISSUE_LABELS, SHIPPING_LABELS, type Condition, type ItemFolder, type ShippingAdvice } from '@/types/Types.js';
 import { uploadUrl } from '@/utils/urls.js';
 import { photoCountLabel } from '@/utils/photoCount.js';
 
@@ -25,6 +25,7 @@ const condition = ref<Condition | ''>('');
 const listingPrice = ref('');
 const listingTitle = ref('');
 const description = ref('');
+const shippingChoice = ref<ShippingAdvice | ''>('');
 const moveTarget = ref<Record<string, string>>({});
 
 const otherItems = computed(() => store.items.filter((entry) => entry.id !== item.value?.id));
@@ -40,6 +41,7 @@ async function load() {
     listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
+    shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
     moveTarget.value = Object.fromEntries(item.value.photoIds.map((id) => [id, '']));
   } catch (e) {
     notif.add((e as Error).message, 'error');
@@ -75,6 +77,7 @@ async function researchPrice() {
     listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
+    shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
     if (item.value.listingPrice == null) {
       notif.add(item.value.priceNote || 'Nie udało się ustalić ceny.', 'info');
     } else if (item.value.draftNote) {
@@ -106,6 +109,7 @@ async function saveListing() {
     listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
     listingTitle.value = item.value.listingTitle ?? '';
     description.value = item.value.description ?? '';
+    shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
     notif.add('Zapisano cenę i szkic.', 'success');
   } catch (e) {
     notif.add((e as Error).message, 'error');
@@ -130,6 +134,52 @@ function formatCompDate(value: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'data nieznana';
   return date.toLocaleDateString('pl-PL');
+}
+
+function formatDropDate(value: string | null): string {
+  if (!value) return 'jeszcze nie ustawiono';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'jeszcze nie ustawiono';
+  return date.toLocaleDateString('pl-PL');
+}
+
+async function saveShipping() {
+  if (!item.value || !shippingChoice.value) return;
+  try {
+    item.value = await itemsApi.update(item.value.id, {
+      shippingChoice: shippingChoice.value,
+      shippingOverridden: shippingChoice.value !== item.value.shippingAdvice,
+    });
+    store.upsert(item.value);
+    shippingChoice.value = item.value.shippingChoice ?? item.value.shippingAdvice ?? '';
+    notif.add('Zapisano sposób sprzedaży.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
+}
+
+async function acceptSuggestedPrice() {
+  if (!item.value) return;
+  try {
+    item.value = await itemsApi.update(item.value.id, { acceptSuggestedPrice: true });
+    store.upsert(item.value);
+    listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    notif.add('Zaakceptowano sugerowaną cenę.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
+}
+
+async function acceptPickupOnly() {
+  if (!item.value) return;
+  try {
+    item.value = await itemsApi.update(item.value.id, { acceptPickupOnly: true });
+    store.upsert(item.value);
+    shippingChoice.value = 'pickup';
+    notif.add('Ustawiono sam odbiór osobisty.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
 }
 
 async function addPhotos(files: FileList | null) {
@@ -230,6 +280,47 @@ function qualityText(photoId: string): string {
         <p v-if="item.draftNote" class="note">{{ item.draftNote }}</p>
         <AppButton size="sm" variant="secondary" @click="saveListing">Zapisz cenę i szkic</AppButton>
 
+        <div class="selling">
+          <h3>Sprzedaż</h3>
+          <p><strong>Następna obniżka:</strong> {{ formatDropDate(item.nextPriceDropDate) }}</p>
+          <p v-if="item.shippingAdvice">
+            <strong>Rada:</strong> {{ SHIPPING_LABELS[item.shippingAdvice] }}
+            <span v-if="item.shippingReason"> — {{ item.shippingReason }}</span>
+          </p>
+          <p v-else class="sub">Rada o wysyłce pojawi się po rozpoznaniu przedmiotu.</p>
+          <label>Sposób sprzedaży
+            <select v-model="shippingChoice">
+              <option value="">Wybierz</option>
+              <option value="shipping">Wysyłka</option>
+              <option value="pickup">Odbiór osobisty</option>
+              <option value="either">Wysyłka albo odbiór</option>
+            </select>
+          </label>
+          <p v-if="item.shippingOverridden" class="sub">Wybrano ręcznie. Rada aplikacji: {{ item.shippingAdvice ? SHIPPING_LABELS[item.shippingAdvice] : 'brak' }}.</p>
+          <AppButton size="sm" variant="secondary" @click="saveShipping">Zapisz sposób sprzedaży</AppButton>
+
+          <div v-if="item.needsDecision" class="note decision">
+            <p>{{ item.decisionNote }}</p>
+            <div class="decision-actions">
+              <AppButton v-if="item.suggestedPrice != null" size="sm" @click="acceptSuggestedPrice">
+                Zaakceptuj {{ item.suggestedPrice }} PLN
+              </AppButton>
+              <AppButton size="sm" variant="secondary" @click="acceptPickupOnly">Tylko odbiór osobisty</AppButton>
+            </div>
+          </div>
+
+          <div v-if="item.priceDropHistory?.length" class="history">
+            <h3>Historia obniżek</h3>
+            <ul>
+              <li v-for="(entry, index) in item.priceDropHistory" :key="`${entry.droppedAt}-${index}`">
+                {{ formatDropDate(entry.droppedAt) }}: {{ entry.oldPrice }} PLN → {{ entry.newPrice }} PLN
+                <span v-if="entry.reason === 'floor_hold'"> (zatrzymano na dolnej granicy)</span>
+                <span v-else-if="entry.reason === 'accepted_suggestion'"> (zaakceptowana sugestia)</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
         <div v-if="item.comps?.length" class="comps">
           <h3>Porównane oferty</h3>
           <ul>
@@ -304,6 +395,14 @@ input, select, textarea { border: 1px solid #d1d5db; border-radius: 8px; padding
 .comps ul { margin: 0; padding-left: 18px; }
 .comps li { margin: 6px 0; font-size: 14px; }
 .comps a { color: #6d28d9; }
+.selling { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.selling h3 { margin: 8px 0 0; font-size: 15px; }
+.selling p { margin: 0; }
+.decision { width: 100%; }
+.decision-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.history { width: 100%; }
+.history ul { margin: 0; padding-left: 18px; }
+.history li { margin: 4px 0; font-size: 14px; }
 .shots { margin: 0; padding-left: 18px; }
 .shots li { margin: 4px 0; }
 .shots li.done { color: #047857; }

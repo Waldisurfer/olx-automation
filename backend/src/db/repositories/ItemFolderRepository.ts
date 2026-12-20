@@ -4,9 +4,12 @@ import type {
   GroupingSource,
   ItemCondition,
   ItemFolder,
+  ItemSaleStatus,
   PhotoQuality,
   PriceBasis,
   PriceComp,
+  PriceDropRecord,
+  ShippingAdvice,
   Shot,
 } from '../../types/Item.types.js';
 
@@ -26,6 +29,10 @@ function parseJson<T>(value: unknown, fallback: T): T {
   }
 }
 
+function parseAdvice(value: unknown): ShippingAdvice | null {
+  return value === 'shipping' || value === 'pickup' || value === 'either' ? value : null;
+}
+
 function rowToItem(row: Record<string, unknown>): ItemFolder {
   const windowDays = row.price_window_days == null ? null : Number(row.price_window_days);
   return {
@@ -38,6 +45,16 @@ function rowToItem(row: Record<string, unknown>): ItemFolder {
     listingPrice: row.listing_price == null ? null : Number(row.listing_price),
     floor: row.floor_price == null ? null : Number(row.floor_price),
     nextPriceDropDate: toISO(row.next_price_drop_at) ?? null,
+    status: row.status === 'sold' ? 'sold' : 'active',
+    shippingAdvice: parseAdvice(row.shipping_advice),
+    shippingReason: (row.shipping_reason as string | null) ?? null,
+    shippingChoice: parseAdvice(row.shipping_choice),
+    shippingOverridden: Boolean(row.shipping_overridden),
+    needsDecision: Boolean(row.needs_decision),
+    decisionNote: (row.decision_note as string | null) ?? null,
+    suggestedPrice: row.suggested_price == null ? null : Number(row.suggested_price),
+    suggestedAction: (row.suggested_action as string | null) ?? null,
+    priceDropHistory: parseJson<PriceDropRecord[]>(row.price_drop_history, []),
     priceBasis: (row.price_basis as PriceBasis | null) ?? null,
     priceWindowDays: windowDays === 30 || windowDays === 90 ? windowDays : null,
     priceNote: (row.price_note as string | null) ?? null,
@@ -74,6 +91,17 @@ export const ItemFolderRepository = {
     return rows.map(rowToItem);
   },
 
+  async findDueForDrop(): Promise<ItemFolder[]> {
+    const { rows } = await getPool().query(`
+      SELECT * FROM item_folders
+      WHERE COALESCE(status, 'active') <> 'sold'
+        AND listing_price IS NOT NULL
+        AND next_price_drop_at IS NOT NULL
+        AND next_price_drop_at <= NOW()
+    `);
+    return rows.map(rowToItem);
+  },
+
   async findById(id: string): Promise<ItemFolder | null> {
     const { rows } = await getPool().query('SELECT * FROM item_folders WHERE id = $1', [id]);
     return rows.length ? rowToItem(rows[0]) : null;
@@ -83,10 +111,14 @@ export const ItemFolderRepository = {
     const { rows } = await getPool().query(`
       INSERT INTO item_folders (
         id, name, item_type, condition, listing_title, description, listing_price, floor_price, next_price_drop_at,
+        status, shipping_advice, shipping_reason, shipping_choice, shipping_overridden,
+        needs_decision, decision_note, suggested_price, suggested_action, price_drop_history,
         price_basis, price_window_days, price_note, comps, draft_note, researched_at,
         photo_ids, recommended_photo_count, shot_list, covered_shots, missing_shots, photo_quality,
         grouping_source, session_id, user_id
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34
+      )
       RETURNING *
     `, [
       item.id,
@@ -98,6 +130,16 @@ export const ItemFolderRepository = {
       item.listingPrice,
       item.floor,
       item.nextPriceDropDate,
+      item.status ?? 'active',
+      item.shippingAdvice,
+      item.shippingReason,
+      item.shippingChoice,
+      item.shippingOverridden ?? false,
+      item.needsDecision ?? false,
+      item.decisionNote,
+      item.suggestedPrice,
+      item.suggestedAction,
+      JSON.stringify(item.priceDropHistory ?? []),
       item.priceBasis,
       item.priceWindowDays,
       item.priceNote,
@@ -131,6 +173,16 @@ export const ItemFolderRepository = {
       ['listingPrice', 'listing_price', (v) => v],
       ['floor', 'floor_price', (v) => v],
       ['nextPriceDropDate', 'next_price_drop_at', (v) => v],
+      ['status', 'status', (v) => v],
+      ['shippingAdvice', 'shipping_advice', (v) => v],
+      ['shippingReason', 'shipping_reason', (v) => v],
+      ['shippingChoice', 'shipping_choice', (v) => v],
+      ['shippingOverridden', 'shipping_overridden', (v) => v],
+      ['needsDecision', 'needs_decision', (v) => v],
+      ['decisionNote', 'decision_note', (v) => v],
+      ['suggestedPrice', 'suggested_price', (v) => v],
+      ['suggestedAction', 'suggested_action', (v) => v],
+      ['priceDropHistory', 'price_drop_history', (v) => JSON.stringify(v)],
       ['priceBasis', 'price_basis', (v) => v],
       ['priceWindowDays', 'price_window_days', (v) => v],
       ['priceNote', 'price_note', (v) => v],
@@ -164,3 +216,5 @@ export const ItemFolderRepository = {
     await getPool().query('DELETE FROM item_folders WHERE id = $1', [id]);
   },
 };
+
+export type { ItemSaleStatus };

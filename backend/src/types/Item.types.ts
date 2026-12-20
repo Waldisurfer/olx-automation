@@ -10,6 +10,17 @@ export type PriceBasis = 'sales' | 'asking';
 
 export type CompKind = 'sold' | 'asking';
 
+export type ShippingAdvice = 'shipping' | 'pickup' | 'either';
+
+export type ItemSaleStatus = 'active' | 'sold';
+
+export interface PriceDropRecord {
+  oldPrice: number;
+  newPrice: number;
+  droppedAt: string;
+  reason: 'auto_drop' | 'floor_hold' | 'accepted_suggestion';
+}
+
 export interface Shot {
   id: string;
   label: string;
@@ -39,6 +50,16 @@ export interface ItemFolder {
   listingPrice: number | null;
   floor: number | null;
   nextPriceDropDate: string | null;
+  status: ItemSaleStatus;
+  shippingAdvice: ShippingAdvice | null;
+  shippingReason: string | null;
+  shippingChoice: ShippingAdvice | null;
+  shippingOverridden: boolean;
+  needsDecision: boolean;
+  decisionNote: string | null;
+  suggestedPrice: number | null;
+  suggestedAction: string | null;
+  priceDropHistory: PriceDropRecord[];
   priceBasis: PriceBasis | null;
   priceWindowDays: 30 | 90 | null;
   priceNote: string | null;
@@ -115,6 +136,16 @@ export interface ItemFolderJson {
   listingPrice: number | null;
   floor: number | null;
   nextPriceDropDate: string | null;
+  status: ItemSaleStatus;
+  shippingAdvice: ShippingAdvice | null;
+  shippingReason: string | null;
+  shippingChoice: ShippingAdvice | null;
+  shippingOverridden: boolean;
+  needsDecision: boolean;
+  decisionNote: string | null;
+  suggestedPrice: number | null;
+  suggestedAction: string | null;
+  priceDropHistory: PriceDropRecord[];
   priceBasis: PriceBasis | null;
   priceWindowDays: 30 | 90 | null;
   priceNote: string | null;

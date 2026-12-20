@@ -15,6 +15,10 @@ import { ClaudeVisionService } from './ClaudeVisionService.js';
 import { ImageStorageService } from './ImageStorageService.js';
 import { ItemFolderService } from './ItemFolderService.js';
 import { MarketLookupService } from './MarketLookupService.js';
+import { persistSellingFields } from './itemSelling.js';
+import { recommendShipping } from './shippingAdvice.js';
+import { ensureNextPriceDropDate, nextPriceDropDateFrom } from './itemPriceDrop.js';
+import type { ShippingAdvice } from '../types/Item.types.js';
 import {
   CLAUDE_FAILED_ERROR,
   CLAUDE_MISSING_KEY_ERROR,
@@ -55,6 +59,14 @@ function guidanceFor(group: Pick<NormalizedGroup, 'itemType' | 'name' | 'covered
 
 async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFolder['groupingSource']): Promise<ItemFolder> {
   const guidance = guidanceFor(group);
+  const shipping = recommendShipping({
+    name: group.name,
+    itemType: group.itemType,
+    listingTitle: '',
+    description: '',
+    photoQuality: guidance.photoQuality,
+    listingPrice: null,
+  });
   const created = await ItemFolderRepository.create({
     id: uuidv4(),
     name: group.name,
@@ -65,6 +77,16 @@ async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFol
     listingPrice: null,
     floor: null,
     nextPriceDropDate: null,
+    status: 'active',
+    shippingAdvice: shipping.advice,
+    shippingReason: shipping.reason,
+    shippingChoice: shipping.advice,
+    shippingOverridden: false,
+    needsDecision: false,
+    decisionNote: null,
+    suggestedPrice: null,
+    suggestedAction: null,
+    priceDropHistory: [],
     priceBasis: null,
     priceWindowDays: null,
     priceNote: null,
@@ -115,7 +137,7 @@ async function refreshItem(item: ItemFolder): Promise<ItemFolder> {
   });
   if (!updated) throw httpError(404, 'Item not found');
   ItemFolderService.writeItem(updated);
-  return updated;
+  return persistSellingFields(updated);
 }
 
 async function groupWithClaude(fileIds: string[]): Promise<GroupingResult> {
@@ -181,14 +203,15 @@ export const IntakeService = {
   },
 
   async listItems(ownerInput: Owner): Promise<ItemFolder[]> {
-    return ItemFolderRepository.findAll(requireOwner(ownerInput));
+    const items = await ItemFolderRepository.findAll(requireOwner(ownerInput));
+    return Promise.all(items.map((item) => persistSellingFields(item)));
   },
 
   async getItem(id: string, ownerInput: Owner): Promise<ItemFolder> {
     const owner = requireOwner(ownerInput);
     const item = await ItemFolderRepository.findById(id);
     assertOwned(item, owner, 'Item');
-    return item!;
+    return persistSellingFields(item!);
   },
 
   async latestBatch(ownerInput: Owner): Promise<IntakeBatch | null> {
@@ -233,6 +256,7 @@ export const IntakeService = {
     const updated = await ItemFolderRepository.update(id, {
       listingPrice: lookup.listingPrice,
       floor: lookup.floor,
+      nextPriceDropDate: ensureNextPriceDropDate(lookup.listingPrice, item.nextPriceDropDate),
       priceBasis: lookup.basis,
       priceWindowDays: lookup.windowDays,
       priceNote: lookup.note,
@@ -244,7 +268,7 @@ export const IntakeService = {
     });
     if (!updated) throw httpError(404, 'Item not found');
     ItemFolderService.writeItem(updated);
-    return updated;
+    return persistSellingFields(updated);
   },
 
   async updateItem(id: string, ownerInput: Owner, patch: {
@@ -254,12 +278,65 @@ export const IntakeService = {
     listingTitle?: string;
     description?: string;
     listingPrice?: number | null;
+    shippingChoice?: ShippingAdvice | null;
+    shippingOverridden?: boolean;
+    status?: ItemFolder['status'];
+    acceptSuggestedPrice?: boolean;
+    acceptPickupOnly?: boolean;
   }): Promise<ItemFolder> {
     const item = await this.getItem(id, ownerInput);
     const name = patch.name?.trim() || item.name;
     const itemType = patch.itemType?.trim() || item.itemType || name;
     const shot = shotListForItem(itemType, name);
-    const listingPrice = patch.listingPrice === undefined ? item.listingPrice : patch.listingPrice;
+    let listingPrice = patch.listingPrice === undefined ? item.listingPrice : patch.listingPrice;
+    let nextPriceDropDate = ensureNextPriceDropDate(listingPrice, item.nextPriceDropDate);
+    let needsDecision = item.needsDecision;
+    let decisionNote = item.decisionNote;
+    let suggestedPrice = item.suggestedPrice;
+    let suggestedAction = item.suggestedAction;
+    let priceDropHistory = item.priceDropHistory ?? [];
+    let shippingChoice = item.shippingChoice;
+    let shippingOverridden = item.shippingOverridden;
+    const status = patch.status ?? item.status;
+
+    if (patch.shippingOverridden === false) {
+      shippingOverridden = false;
+    } else if (patch.shippingChoice) {
+      shippingChoice = patch.shippingChoice;
+      shippingOverridden = true;
+    }
+
+    if (patch.acceptPickupOnly) {
+      shippingChoice = 'pickup';
+      shippingOverridden = true;
+      needsDecision = false;
+      decisionNote = null;
+      suggestedPrice = null;
+      suggestedAction = null;
+    }
+
+    if (patch.acceptSuggestedPrice) {
+      if (item.suggestedPrice == null) throw httpError(400, 'Brak sugerowanej ceny do zaakceptowania.');
+      if (listingPrice != null) {
+        priceDropHistory = [...priceDropHistory, {
+          oldPrice: listingPrice,
+          newPrice: item.suggestedPrice,
+          droppedAt: new Date().toISOString(),
+          reason: 'accepted_suggestion',
+        }];
+      }
+      listingPrice = item.suggestedPrice;
+      nextPriceDropDate = nextPriceDropDateFrom();
+      needsDecision = false;
+      decisionNote = null;
+      suggestedPrice = null;
+      suggestedAction = null;
+    }
+
+    if (status === 'sold') {
+      needsDecision = false;
+    }
+
     const updated = await ItemFolderRepository.update(id, {
       name,
       itemType,
@@ -267,13 +344,22 @@ export const IntakeService = {
       listingTitle: patch.listingTitle === undefined ? item.listingTitle : patch.listingTitle.trim(),
       description: patch.description === undefined ? item.description : patch.description,
       listingPrice,
+      nextPriceDropDate,
+      status,
+      shippingChoice,
+      shippingOverridden,
+      needsDecision,
+      decisionNote,
+      suggestedPrice,
+      suggestedAction,
+      priceDropHistory,
       recommendedPhotoCount: shot.recommendedPhotoCount,
       shotList: shot.shots,
       missingShots: item.coveredShots.length > 0 ? missingShots(shot.shots, item.coveredShots) : shot.shots,
     });
     if (!updated) throw httpError(404, 'Item not found');
     ItemFolderService.writeItem(updated);
-    return updated;
+    return persistSellingFields(updated);
   },
 
   async addPhotos(id: string, ownerInput: Owner, fileIds: string[]): Promise<ItemFolder> {

@@ -23,6 +23,18 @@ const drafts = computed(() => store.listings.filter((l) => l.status === 'draft')
 const paused = computed(() => store.listings.filter((l) => l.status === 'paused'));
 const sold = computed(() => store.listings.filter((l) => l.status === 'sold'));
 const totalValue = computed(() => active.value.reduce((s, l) => s + l.price, 0));
+
+function dropDateArrived(value: string | null): boolean {
+  if (!value) return false;
+  const date = new Date(value);
+  return !Number.isNaN(date.getTime()) && date.getTime() <= Date.now();
+}
+
+const itemReminders = computed(() => itemsStore.items.filter((item) => {
+  if (item.status === 'sold' || item.listingPrice == null) return false;
+  if (item.needsDecision) return true;
+  return dropDateArrived(item.nextPriceDropDate);
+}));
 </script>
 
 <template>
@@ -57,6 +69,22 @@ const totalValue = computed(() => active.value.reduce((s, l) => s + l.price, 0))
         <AppButton size="sm" @click="router.push('/intake')">Przypisz zdjęcia</AppButton>
       </div>
     </section>
+
+    <div v-if="itemReminders.length" class="reduction-alerts">
+      <div class="reduction-title">Przypomnienie o przedmiotach</div>
+      <div v-for="item in itemReminders" :key="item.id" class="reduction-item" @click="router.push(`/items/${item.id}`)">
+        <span class="reduction-name">{{ item.name }}</span>
+        <span class="reduction-meta">
+          <template v-if="item.needsDecision || (item.floor != null && item.listingPrice != null && item.listingPrice <= item.floor)">
+            {{ item.decisionNote || `Cena ${item.listingPrice} PLN jest na dolnej granicy. Potrzebna decyzja: odbiór, zestaw albo inna forma sprzedaży.` }}
+          </template>
+          <template v-else>
+            Termin obniżki minął {{ item.nextPriceDropDate ? new Date(item.nextPriceDropDate).toLocaleDateString('pl-PL') : '' }}.
+            Cena {{ item.listingPrice }} PLN.
+          </template>
+        </span>
+      </div>
+    </div>
 
     <!-- Price reduction alerts -->
     <div v-if="store.reductionsDue.length" class="reduction-alerts">
