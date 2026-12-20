@@ -16,6 +16,8 @@ export type ItemSaleStatus = 'active' | 'sold';
 
 export type SaleMarketplace = 'olx' | 'allegro' | 'vinted' | 'local' | 'other';
 
+export type MarketplacePublishStatus = 'published' | 'not_connected' | 'failed';
+
 export interface PriceDropRecord {
   oldPrice: number;
   newPrice: number;
@@ -78,6 +80,16 @@ export interface ItemFolder {
   missingShots: Shot[];
   photoQuality: Record<string, PhotoQuality>;
   groupingSource: GroupingSource;
+  olxAdvertId: string | null;
+  olxAdvertUrl: string | null;
+  olxPublishStatus: MarketplacePublishStatus | null;
+  olxPublishError: string | null;
+  olxPriceUpdateError: string | null;
+  allegroOfferId: string | null;
+  allegroOfferUrl: string | null;
+  allegroPublishStatus: MarketplacePublishStatus | null;
+  allegroPublishError: string | null;
+  allegroPriceUpdateError: string | null;
   createdAt: string;
   updatedAt: string;
   userId?: number;
@@ -166,4 +178,14 @@ export interface ItemFolderJson {
   coveredShots: string[];
   missingShots: Shot[];
   photoQuality: Record<string, PhotoQuality>;
+  olxAdvertId: string | null;
+  olxAdvertUrl: string | null;
+  olxPublishStatus: MarketplacePublishStatus | null;
+  olxPublishError: string | null;
+  olxPriceUpdateError: string | null;
+  allegroOfferId: string | null;
+  allegroOfferUrl: string | null;
+  allegroPublishStatus: MarketplacePublishStatus | null;
+  allegroPublishError: string | null;
+  allegroPriceUpdateError: string | null;
 }

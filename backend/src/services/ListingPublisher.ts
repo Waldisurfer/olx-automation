@@ -4,58 +4,45 @@ import { ListingRepository } from '../db/repositories/ListingRepository.js';
 import { PriceHistoryRepository } from '../db/repositories/PriceHistoryRepository.js';
 import { config } from '../config/AppConfig.js';
 import { computeReducedPrice, effectiveFloor } from './priceReduction.js';
+import { buildOlxAdvertPayload } from './olxAdvert.js';
 import type { Listing } from '../types/Listing.types.js';
-import type { OlxAdvertResponse } from '../types/OlxApi.types.js';
+import type { OlxAdvertCreateRequest, OlxAdvertResponse } from '../types/OlxApi.types.js';
 
 export const ListingPublisher = {
+  async createAdvert(payload: OlxAdvertCreateRequest): Promise<OlxAdvertResponse> {
+    const { data } = await olxApi.post<{ data: OlxAdvertResponse }>('/adverts', payload);
+    return data.data;
+  },
+
+  async updateAdvert(advertId: string, payload: Record<string, unknown>): Promise<void> {
+    await olxApi.put(`/adverts/${advertId}`, payload);
+  },
+
+  async updateAdvertPrice(advertId: string, newPrice: number, negotiable = true): Promise<void> {
+    await this.updateAdvert(advertId, {
+      price: { value: newPrice, currency: 'PLN', negotiable },
+    });
+  },
+
   async publish(listing: Listing): Promise<Listing> {
     if (listing.categoryId === 0) {
       throw new Error('Category must be set before publishing');
     }
 
-    const images = listing.photos.map((fileId) => ({
-      url: ImageStorageService.getPublicUrl(fileId),
-    }));
-
-    // Map common Polish cities to OLX city IDs (fallback: Warszawa = 9)
-    const cityIdMap: Record<string, number> = {
-      'warszawa': 9, 'warsaw': 9,
-      'kraków': 14, 'krakow': 14,
-      'wrocław': 21, 'wroclaw': 21,
-      'poznań': 20, 'poznan': 20,
-      'gdańsk': 11, 'gdansk': 11,
-      'gdynia': 12,
-      'łódź': 15, 'lodz': 15,
-      'katowice': 13,
-      'lublin': 16,
-      'bydgoszcz': 10,
-      'białystok': 191, 'bialystok': 191,
-      'szczecin': 19,
-      'rzeszów': 191, 'rzeszow': 191,
-      'leszno': 214,
-    };
-    const cityKey = listing.city.toLowerCase().trim();
-    const cityId = cityIdMap[cityKey] ?? 9;
-
-    const attributes = listing.condition !== 'nowy'
-      ? [{ code: 'state', value: listing.condition }]
-      : [{ code: 'state', value: 'nowy' }];
-
-    const payload = {
+    const images = listing.photos.map((fileId) => ImageStorageService.getPublicUrl(fileId));
+    const payload = buildOlxAdvertPayload({
       title: listing.title,
       description: listing.description,
-      category_id: listing.categoryId,
-      advertiser_type: 'private' as const,
-      contact: { name: 'Sprzedający' },
-      location: { city_id: cityId },
-      attributes,
-      price: { value: listing.price, currency: 'PLN' as const, negotiable: listing.negotiable },
-      images,
-      external_id: String(listing.id),
-    };
+      categoryId: listing.categoryId,
+      city: listing.city,
+      condition: listing.condition,
+      price: listing.price,
+      negotiable: listing.negotiable,
+      imageUrls: images,
+      externalId: String(listing.id),
+    });
 
-    const { data } = await olxApi.post<{ data: OlxAdvertResponse }>('/adverts', payload);
-    const advert = data.data;
+    const advert = await this.createAdvert(payload);
 
     await ListingRepository.setOlxData(listing.id, advert.id, advert.url ?? '');
     await PriceHistoryRepository.add(listing.id, listing.price, 'initial');
@@ -65,9 +52,7 @@ export const ListingPublisher = {
 
   async updatePrice(listing: Listing, newPrice: number, reason: 'manual' | 'auto_reduction'): Promise<void> {
     if (listing.olxAdvertId) {
-      await olxApi.put(`/adverts/${listing.olxAdvertId}`, {
-        price: { value: newPrice, currency: 'PLN', negotiable: true },
-      });
+      await this.updateAdvertPrice(listing.olxAdvertId, newPrice, true);
     }
 
     await ListingRepository.updatePrice(listing.id, newPrice);

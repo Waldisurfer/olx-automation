@@ -1,7 +1,17 @@
 import { Router } from 'express';
 import { OlxAuthService } from '../services/OlxAuthService.js';
+import { AllegroAuthService, allegroCredentialsConfigured } from '../services/AllegroAuthService.js';
+import { getMarketplaceConnections } from '../services/marketplacePublish.js';
 
 export const authRouter = Router();
+
+authRouter.get('/marketplaces/status', async (_req, res, next) => {
+  try {
+    res.json(await getMarketplaceConnections());
+  } catch (err) {
+    next(err);
+  }
+});
 
 authRouter.get('/olx/url', (_req, res) => {
   res.json({ url: OlxAuthService.getAuthorizationUrl() });
@@ -32,6 +42,45 @@ authRouter.get('/olx/status', async (_req, res, next) => {
 authRouter.delete('/olx/disconnect', async (_req, res, next) => {
   try {
     await OlxAuthService.disconnect();
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.get('/allegro/url', (_req, res) => {
+  if (!allegroCredentialsConfigured()) {
+    res.status(400).json({ error: 'Allegro nie jest połączone. Brak ALLEGRO_CLIENT_ID albo ALLEGRO_CLIENT_SECRET.' });
+    return;
+  }
+  res.json({ url: AllegroAuthService.getAuthorizationUrl() });
+});
+
+authRouter.get('/allegro/callback', async (req, res, next) => {
+  try {
+    const { code } = req.query;
+    if (!code || typeof code !== 'string') {
+      res.status(400).json({ error: 'Missing code parameter' });
+      return;
+    }
+    await AllegroAuthService.exchangeCode(code);
+    res.send('<script>window.close()</script><p>Połączono z Allegro! Możesz zamknąć tę kartę.</p>');
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.get('/allegro/status', async (_req, res, next) => {
+  try {
+    res.json(await AllegroAuthService.getStatus());
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete('/allegro/disconnect', async (_req, res, next) => {
+  try {
+    await AllegroAuthService.disconnect();
     res.json({ ok: true });
   } catch (err) {
     next(err);

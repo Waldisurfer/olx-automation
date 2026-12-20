@@ -6,7 +6,7 @@ import { useItemsStore } from '@/stores/useItemsStore.js';
 import { useNotificationStore } from '@/stores/useNotificationStore.js';
 import AppButton from '@/components/common/AppButton.vue';
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue';
-import { CONDITION_LABELS, MARKETPLACE_LABELS, QUALITY_ISSUE_LABELS, SHIPPING_LABELS, type Condition, type ItemFolder, type SaleMarketplace, type ShippingAdvice } from '@/types/Types.js';
+import { CONDITION_LABELS, MARKETPLACE_LABELS, QUALITY_ISSUE_LABELS, SHIPPING_LABELS, type Condition, type ItemFolder, type MarketplaceConnections, type MarketplacePublishStatus, type SaleMarketplace, type ShippingAdvice } from '@/types/Types.js';
 import { uploadUrl } from '@/utils/urls.js';
 import { photoCountLabel } from '@/utils/photoCount.js';
 
@@ -29,6 +29,9 @@ const shippingChoice = ref<ShippingAdvice | ''>('');
 const salePrice = ref('');
 const marketplace = ref<SaleMarketplace | ''>('');
 const isMarkingSold = ref(false);
+const isPublishing = ref(false);
+const publishMessage = ref('');
+const connections = ref<MarketplaceConnections | null>(null);
 const moveTarget = ref<Record<string, string>>({});
 
 const otherItems = computed(() => store.items.filter((entry) => entry.id !== item.value?.id));
@@ -38,6 +41,7 @@ async function load() {
   try {
     await store.fetchAll();
     item.value = await itemsApi.getById(String(route.params.id));
+    connections.value = await itemsApi.marketplaceStatus();
     name.value = item.value.name;
     itemType.value = item.value.itemType;
     condition.value = item.value.condition ?? '';
@@ -193,6 +197,53 @@ async function acceptPickupOnly() {
   }
 }
 
+function publishStatusLabel(status: MarketplacePublishStatus | null, connected: boolean | undefined): string {
+  if (status === 'published') return 'Opublikowane';
+  if (status === 'failed') return 'Błąd publikacji';
+  if (status === 'not_connected' || connected === false) return 'Nie połączono';
+  return 'Jeszcze nie publikowano';
+}
+
+function marketplaceReason(
+  connected: boolean | undefined,
+  connectionReason: string | null | undefined,
+  status: MarketplacePublishStatus | null,
+  publishError: string | null,
+  fallback: string,
+): string {
+  if (connected === false) return connectionReason || fallback;
+  if (status === 'not_connected' || status === 'failed') return publishError || fallback;
+  return '';
+}
+
+async function publishListing() {
+  if (!item.value) return;
+  isPublishing.value = true;
+  publishMessage.value = '';
+  try {
+    item.value = await itemsApi.publish(item.value.id);
+    store.upsert(item.value);
+    connections.value = await itemsApi.marketplaceStatus();
+    const olx = item.value.olxPublishStatus;
+    const allegro = item.value.allegroPublishStatus;
+    if (olx === 'published' || allegro === 'published') {
+      publishMessage.value = 'Zakończono publikację na połączonych marketplace.';
+      notif.add(publishMessage.value, 'success');
+    } else if (olx === 'not_connected' && allegro === 'not_connected') {
+      publishMessage.value = 'OLX i Allegro nie są połączone. Ogłoszenie nie zostało opublikowane.';
+      notif.add(publishMessage.value, 'info');
+    } else {
+      publishMessage.value = item.value.olxPublishError || item.value.allegroPublishError || 'Publikacja nie powiodła się.';
+      notif.add(publishMessage.value, 'error');
+    }
+  } catch (e) {
+    publishMessage.value = (e as Error).message;
+    notif.add(publishMessage.value, 'error');
+  } finally {
+    isPublishing.value = false;
+  }
+}
+
 async function markSold() {
   if (!item.value) return;
   const parsed = Number(salePrice.value);
@@ -312,6 +363,33 @@ function qualityText(photoId: string): string {
         </label>
         <p v-if="item.draftNote" class="note">{{ item.draftNote }}</p>
         <AppButton size="sm" variant="secondary" @click="saveListing">Zapisz cenę i szkic</AppButton>
+
+        <div class="publish-box">
+          <h3>Publikacja</h3>
+          <p class="sub">Publikuje tytuł, opis, cenę, zdjęcia i radę o wysyłce na połączone konta OLX i Allegro.</p>
+          <div class="market-status">
+            <div>
+              <strong>OLX:</strong>
+              {{ publishStatusLabel(item.olxPublishStatus, connections?.olx.connected) }}
+              <span v-if="marketplaceReason(connections?.olx.connected, connections?.olx.reason, item.olxPublishStatus, item.olxPublishError, 'OLX nie jest połączone.')">
+                — {{ marketplaceReason(connections?.olx.connected, connections?.olx.reason, item.olxPublishStatus, item.olxPublishError, 'OLX nie jest połączone.') }}
+              </span>
+              <a v-if="item.olxAdvertUrl" :href="item.olxAdvertUrl" target="_blank" rel="noreferrer">Otwórz ogłoszenie</a>
+              <p v-if="item.olxPriceUpdateError" class="note">Lokalna obniżka została zapisana, ale aktualizacja ceny na OLX nie powiodła się: {{ item.olxPriceUpdateError }}</p>
+            </div>
+            <div>
+              <strong>Allegro:</strong>
+              {{ publishStatusLabel(item.allegroPublishStatus, connections?.allegro.connected) }}
+              <span v-if="marketplaceReason(connections?.allegro.connected, connections?.allegro.reason, item.allegroPublishStatus, item.allegroPublishError, 'Allegro nie jest połączone.')">
+                — {{ marketplaceReason(connections?.allegro.connected, connections?.allegro.reason, item.allegroPublishStatus, item.allegroPublishError, 'Allegro nie jest połączone.') }}
+              </span>
+              <a v-if="item.allegroOfferUrl" :href="item.allegroOfferUrl" target="_blank" rel="noreferrer">Otwórz ofertę</a>
+              <p v-if="item.allegroPriceUpdateError" class="note">Lokalna obniżka została zapisana, ale aktualizacja ceny na Allegro nie powiodła się: {{ item.allegroPriceUpdateError }}</p>
+            </div>
+          </div>
+          <p v-if="publishMessage" class="note">{{ publishMessage }}</p>
+          <AppButton v-if="item.status !== 'sold'" size="sm" :loading="isPublishing" @click="publishListing">Publikuj na OLX i Allegro</AppButton>
+        </div>
 
         <div class="selling">
           <h3>Sprzedaż</h3>
@@ -453,6 +531,10 @@ input, select, textarea { border: 1px solid #d1d5db; border-radius: 8px; padding
 .comps ul { margin: 0; padding-left: 18px; }
 .comps li { margin: 6px 0; font-size: 14px; }
 .comps a { color: #6d28d9; }
+.publish-box { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.publish-box h3 { margin: 0; font-size: 15px; }
+.market-status { width: 100%; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.market-status a { margin-left: 8px; color: #6d28d9; }
 .selling { margin-top: 18px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .selling h3 { margin: 8px 0 0; font-size: 15px; }
 .selling p { margin: 0; }

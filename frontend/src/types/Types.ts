@@ -139,6 +139,7 @@ export type CompKind = 'sold' | 'asking';
 export type ShippingAdvice = 'shipping' | 'pickup' | 'either';
 export type ItemSaleStatus = 'active' | 'sold';
 export type SaleMarketplace = 'olx' | 'allegro' | 'vinted' | 'local' | 'other';
+export type MarketplacePublishStatus = 'published' | 'not_connected' | 'failed';
 
 export const MARKETPLACE_LABELS: Record<SaleMarketplace, string> = {
   olx: 'OLX',
@@ -206,8 +207,29 @@ export interface ItemFolder {
   missingShots: Shot[];
   photoQuality: Record<string, PhotoQuality>;
   groupingSource: 'claude' | 'manual' | 'ungrouped';
+  olxAdvertId: string | null;
+  olxAdvertUrl: string | null;
+  olxPublishStatus: MarketplacePublishStatus | null;
+  olxPublishError: string | null;
+  olxPriceUpdateError: string | null;
+  allegroOfferId: string | null;
+  allegroOfferUrl: string | null;
+  allegroPublishStatus: MarketplacePublishStatus | null;
+  allegroPublishError: string | null;
+  allegroPriceUpdateError: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface MarketplaceConnection {
+  connected: boolean;
+  credentialsConfigured: boolean;
+  reason: string | null;
+}
+
+export interface MarketplaceConnections {
+  olx: MarketplaceConnection;
+  allegro: MarketplaceConnection;
 }
 
 export interface IntakeBatch {

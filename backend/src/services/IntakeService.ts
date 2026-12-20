@@ -16,6 +16,7 @@ import { ImageStorageService } from './ImageStorageService.js';
 import { ItemFolderService } from './ItemFolderService.js';
 import { MarketLookupService } from './MarketLookupService.js';
 import { persistSellingFields } from './itemSelling.js';
+import { persistPublishResults, persistRemotePriceSync } from './marketplacePublish.js';
 import { recommendShipping } from './shippingAdvice.js';
 import { ensureNextPriceDropDate, nextPriceDropDateFrom } from './itemPriceDrop.js';
 import type { SaleMarketplace, ShippingAdvice } from '../types/Item.types.js';
@@ -110,6 +111,16 @@ async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFol
     missingShots: guidance.missingShots,
     photoQuality: guidance.photoQuality,
     groupingSource: source,
+    olxAdvertId: null,
+    olxAdvertUrl: null,
+    olxPublishStatus: null,
+    olxPublishError: null,
+    olxPriceUpdateError: null,
+    allegroOfferId: null,
+    allegroOfferUrl: null,
+    allegroPublishStatus: null,
+    allegroPublishError: null,
+    allegroPriceUpdateError: null,
   }, owner);
   ItemFolderService.writeItem(created);
   return created;
@@ -375,7 +386,18 @@ export const IntakeService = {
     });
     if (!updated) throw httpError(404, 'Item not found');
     ItemFolderService.writeItem(updated);
-    return persistSellingFields(updated);
+    const saved = await persistSellingFields(updated);
+    if (listingPrice != null && listingPrice !== item.listingPrice) {
+      return persistRemotePriceSync(saved, listingPrice);
+    }
+    return saved;
+  },
+
+  async publishItem(id: string, ownerInput: Owner): Promise<ItemFolder> {
+    const item = await this.getItem(id, ownerInput);
+    if (item.status === 'sold') throw httpError(400, 'Nie można publikować sprzedanego przedmiotu.');
+    const { item: published } = await persistPublishResults(item);
+    return published;
   },
 
   async addPhotos(id: string, ownerInput: Owner, fileIds: string[]): Promise<ItemFolder> {

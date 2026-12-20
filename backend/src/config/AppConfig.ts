@@ -20,6 +20,14 @@ export const config = {
     apiUrl: 'https://www.olx.pl/api',
   },
 
+  allegro: {
+    clientId: process.env.ALLEGRO_CLIENT_ID ?? '',
+    clientSecret: process.env.ALLEGRO_CLIENT_SECRET ?? '',
+    redirectUri: process.env.ALLEGRO_REDIRECT_URI ?? 'http://localhost:3001/api/auth/allegro/callback',
+    authUrl: 'https://allegro.pl/auth/oauth',
+    apiUrl: 'https://api.allegro.pl',
+  },
+
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY ?? '',
     model: 'claude-opus-4-6',

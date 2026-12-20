@@ -8,6 +8,7 @@ import type {
   PhotoQuality,
   PriceBasis,
   PriceComp,
+  MarketplacePublishStatus,
   PriceDropRecord,
   SaleMarketplace,
   ShippingAdvice,
@@ -33,6 +34,14 @@ function parseJson<T>(value: unknown, fallback: T): T {
 
 function parseAdvice(value: unknown): ShippingAdvice | null {
   return value === 'shipping' || value === 'pickup' || value === 'either' ? value : null;
+}
+
+function parsePublishStatus(value: unknown): MarketplacePublishStatus | null {
+  return value === 'published' || value === 'not_connected' || value === 'failed' ? value : null;
+}
+
+function parseText(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value : null;
 }
 
 function rowToItem(row: Record<string, unknown>): ItemFolder {
@@ -73,6 +82,16 @@ function rowToItem(row: Record<string, unknown>): ItemFolder {
     missingShots: parseJson<Shot[]>(row.missing_shots, []),
     photoQuality: parseJson<Record<string, PhotoQuality>>(row.photo_quality, {}),
     groupingSource: (row.grouping_source as GroupingSource) ?? 'manual',
+    olxAdvertId: parseText(row.olx_advert_id),
+    olxAdvertUrl: parseText(row.olx_advert_url),
+    olxPublishStatus: parsePublishStatus(row.olx_publish_status),
+    olxPublishError: parseText(row.olx_publish_error),
+    olxPriceUpdateError: parseText(row.olx_price_update_error),
+    allegroOfferId: parseText(row.allegro_offer_id),
+    allegroOfferUrl: parseText(row.allegro_offer_url),
+    allegroPublishStatus: parsePublishStatus(row.allegro_publish_status),
+    allegroPublishError: parseText(row.allegro_publish_error),
+    allegroPriceUpdateError: parseText(row.allegro_price_update_error),
     createdAt: toISO(row.created_at) ?? '',
     updatedAt: toISO(row.updated_at) ?? '',
     userId: row.user_id == null ? undefined : Number(row.user_id),
@@ -207,6 +226,16 @@ export const ItemFolderRepository = {
       ['missingShots', 'missing_shots', (v) => JSON.stringify(v)],
       ['photoQuality', 'photo_quality', (v) => JSON.stringify(v)],
       ['groupingSource', 'grouping_source', (v) => v],
+      ['olxAdvertId', 'olx_advert_id', (v) => v],
+      ['olxAdvertUrl', 'olx_advert_url', (v) => v],
+      ['olxPublishStatus', 'olx_publish_status', (v) => v],
+      ['olxPublishError', 'olx_publish_error', (v) => v],
+      ['olxPriceUpdateError', 'olx_price_update_error', (v) => v],
+      ['allegroOfferId', 'allegro_offer_id', (v) => v],
+      ['allegroOfferUrl', 'allegro_offer_url', (v) => v],
+      ['allegroPublishStatus', 'allegro_publish_status', (v) => v],
+      ['allegroPublishError', 'allegro_publish_error', (v) => v],
+      ['allegroPriceUpdateError', 'allegro_price_update_error', (v) => v],
     ];
 
     for (const [key, column, serialize] of map) {

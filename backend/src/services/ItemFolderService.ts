@@ -50,6 +50,16 @@ function toJson(item: ItemFolder): ItemFolderJson {
     coveredShots: item.coveredShots,
     missingShots: item.missingShots,
     photoQuality: item.photoQuality,
+    olxAdvertId: item.olxAdvertId ?? null,
+    olxAdvertUrl: item.olxAdvertUrl ?? null,
+    olxPublishStatus: item.olxPublishStatus ?? null,
+    olxPublishError: item.olxPublishError ?? null,
+    olxPriceUpdateError: item.olxPriceUpdateError ?? null,
+    allegroOfferId: item.allegroOfferId ?? null,
+    allegroOfferUrl: item.allegroOfferUrl ?? null,
+    allegroPublishStatus: item.allegroPublishStatus ?? null,
+    allegroPublishError: item.allegroPublishError ?? null,
+    allegroPriceUpdateError: item.allegroPriceUpdateError ?? null,
   };
 }
 

@@ -47,11 +47,26 @@ export const OlxAuthService = {
     return token;
   },
 
-  async getStatus(): Promise<{ connected: boolean; expiresAt?: string }> {
+  async getStatus(): Promise<{ connected: boolean; credentialsConfigured: boolean; expiresAt?: string; reason?: string }> {
+    const credentialsConfigured = Boolean(config.olx.clientId && config.olx.clientSecret);
+    if (!credentialsConfigured) {
+      return {
+        connected: false,
+        credentialsConfigured: false,
+        reason: 'OLX nie jest połączone. Brak OLX_CLIENT_ID albo OLX_CLIENT_SECRET.',
+      };
+    }
     const token = await OlxTokenRepository.get();
-    if (!token) return { connected: false };
+    if (!token) {
+      return {
+        connected: false,
+        credentialsConfigured: true,
+        reason: 'OLX nie jest połączone. Brak tokenu użytkownika.',
+      };
+    }
     return {
       connected: true,
+      credentialsConfigured: true,
       expiresAt: new Date(token.expiresAt).toISOString(),
     };
   },

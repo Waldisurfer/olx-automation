@@ -1,5 +1,5 @@
 import { apiClient } from './ApiClient.js';
-import type { Condition, IntakeResult, ItemFolder, SaleMarketplace, SalesLedger, ShippingAdvice, UngroupedPhotos } from '@/types/Types.js';
+import type { Condition, IntakeResult, ItemFolder, MarketplaceConnections, SaleMarketplace, SalesLedger, ShippingAdvice, UngroupedPhotos } from '@/types/Types.js';
 
 export const itemsApi = {
   async list(): Promise<ItemFolder[]> {
@@ -41,6 +41,16 @@ export const itemsApi = {
 
   async research(id: string): Promise<ItemFolder> {
     const { data } = await apiClient.post<ItemFolder>(`/items/${id}/research`);
+    return data;
+  },
+
+  async publish(id: string): Promise<ItemFolder> {
+    const { data } = await apiClient.post<ItemFolder>(`/items/${id}/publish`);
+    return data;
+  },
+
+  async marketplaceStatus(): Promise<MarketplaceConnections> {
+    const { data } = await apiClient.get<MarketplaceConnections>('/marketplaces/status');
     return data;
   },
 

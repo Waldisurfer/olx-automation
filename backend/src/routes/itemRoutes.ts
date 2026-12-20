@@ -88,6 +88,14 @@ itemRouter.patch('/:id', async (req: AuthRequest, res, next) => {
   }
 });
 
+itemRouter.post('/:id/publish', async (req: AuthRequest, res, next) => {
+  try {
+    res.json(await IntakeService.publishItem(req.params.id, ownerOf(req)));
+  } catch (err) {
+    next(err);
+  }
+});
+
 itemRouter.post('/:id/research', async (req: AuthRequest, res, next) => {
   try {
     res.json(await IntakeService.researchItem(req.params.id, ownerOf(req)));

@@ -11,6 +11,7 @@ import {
   nextPriceDropDateFrom,
 } from './itemPriceDrop.js';
 import { recommendShipping } from './shippingAdvice.js';
+import { persistRemotePriceSync } from './marketplacePublish.js';
 
 export function sellingPatchFor(
   item: Pick<
@@ -107,7 +108,7 @@ export async function applyDueDrop(item: ItemFolder, now: Date = new Date()): Pr
     });
     if (!updated) return item;
     ItemFolderService.writeItem(updated);
-    return updated;
+    return persistRemotePriceSync(updated, result.newPrice);
   }
 
   const decision = floorDecision(item);
