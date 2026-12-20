@@ -18,9 +18,13 @@ const notif = useNotificationStore();
 const item = ref<ItemFolder | null>(null);
 const isLoading = ref(true);
 const isUploading = ref(false);
+const isResearching = ref(false);
 const name = ref('');
 const itemType = ref('');
 const condition = ref<Condition | ''>('');
+const listingPrice = ref('');
+const listingTitle = ref('');
+const description = ref('');
 const moveTarget = ref<Record<string, string>>({});
 
 const otherItems = computed(() => store.items.filter((entry) => entry.id !== item.value?.id));
@@ -33,6 +37,9 @@ async function load() {
     name.value = item.value.name;
     itemType.value = item.value.itemType;
     condition.value = item.value.condition ?? '';
+    listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    listingTitle.value = item.value.listingTitle ?? '';
+    description.value = item.value.description ?? '';
     moveTarget.value = Object.fromEntries(item.value.photoIds.map((id) => [id, '']));
   } catch (e) {
     notif.add((e as Error).message, 'error');
@@ -57,6 +64,72 @@ async function saveMeta() {
   } catch (e) {
     notif.add((e as Error).message, 'error');
   }
+}
+
+async function researchPrice() {
+  if (!item.value) return;
+  isResearching.value = true;
+  try {
+    item.value = await itemsApi.research(item.value.id);
+    store.upsert(item.value);
+    listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    listingTitle.value = item.value.listingTitle ?? '';
+    description.value = item.value.description ?? '';
+    if (item.value.listingPrice == null) {
+      notif.add(item.value.priceNote || 'Nie udało się ustalić ceny.', 'info');
+    } else if (item.value.draftNote) {
+      notif.add(item.value.draftNote, 'info');
+    } else {
+      notif.add('Zapisano cenę rynkową i szkic ogłoszenia.', 'success');
+    }
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isResearching.value = false;
+  }
+}
+
+async function saveListing() {
+  if (!item.value) return;
+  const parsed = listingPrice.value.trim() === '' ? null : Number(listingPrice.value);
+  if (parsed != null && (!Number.isFinite(parsed) || parsed <= 0)) {
+    notif.add('Podaj cenę większą niż 0.', 'error');
+    return;
+  }
+  try {
+    item.value = await itemsApi.update(item.value.id, {
+      listingPrice: parsed,
+      listingTitle: listingTitle.value,
+      description: description.value,
+    });
+    store.upsert(item.value);
+    listingPrice.value = item.value.listingPrice == null ? '' : String(item.value.listingPrice);
+    listingTitle.value = item.value.listingTitle ?? '';
+    description.value = item.value.description ?? '';
+    notif.add('Zapisano cenę i szkic.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  }
+}
+
+function basisLabel(itemFolder: ItemFolder): string {
+  if (itemFolder.priceBasis === 'sales') return 'Cena ze sprzedaży';
+  if (itemFolder.priceBasis === 'asking') return 'Cena z ofert wywoławczych, nie ze sprzedaży';
+  return 'Brak ustalonej ceny';
+}
+
+function windowLabel(itemFolder: ItemFolder): string {
+  if (itemFolder.priceWindowDays === 30) return 'okno 30 dni';
+  if (itemFolder.priceWindowDays === 90) return 'okno 90 dni';
+  if (itemFolder.priceBasis === 'asking') return 'aktualne oferty';
+  return 'brak okna';
+}
+
+function formatCompDate(value: string | null): string {
+  if (!value) return 'data nieznana';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'data nieznana';
+  return date.toLocaleDateString('pl-PL');
 }
 
 async function addPhotos(files: FileList | null) {
@@ -133,6 +206,43 @@ function qualityText(photoId: string): string {
       </section>
 
       <section class="card">
+        <div class="photos-head">
+          <h2>Cena i szkic ogłoszenia</h2>
+          <AppButton size="sm" :loading="isResearching" @click="researchPrice">Zbadaj cenę i napisz szkic</AppButton>
+        </div>
+        <p class="sub">Cena to średnia z rynku: nie maksimum i nie poniżej rynku, jeśli przedmiot da się sprzedać.</p>
+
+        <div v-if="item.researchedAt" class="price-summary">
+          <p><strong>Cena wystawienia:</strong> {{ item.listingPrice == null ? 'brak' : `${item.listingPrice} PLN` }}</p>
+          <p><strong>Dolna granica:</strong> {{ item.floor == null ? 'brak' : `${item.floor} PLN` }}</p>
+          <p><strong>Źródło ceny:</strong> {{ basisLabel(item) }} · {{ windowLabel(item) }}</p>
+          <p v-if="item.priceNote" class="note">{{ item.priceNote }}</p>
+        </div>
+        <p v-else class="sub">Najpierw zbadaj cenę na podstawie podobnych ofert.</p>
+
+        <div class="fields listing-fields">
+          <label>Cena (PLN) <input v-model="listingPrice" inputmode="decimal" /></label>
+          <label>Tytuł ogłoszenia <input v-model="listingTitle" maxlength="70" /></label>
+        </div>
+        <label class="draft-label">Opis
+          <textarea v-model="description" rows="8" />
+        </label>
+        <p v-if="item.draftNote" class="note">{{ item.draftNote }}</p>
+        <AppButton size="sm" variant="secondary" @click="saveListing">Zapisz cenę i szkic</AppButton>
+
+        <div v-if="item.comps?.length" class="comps">
+          <h3>Porównane oferty</h3>
+          <ul>
+            <li v-for="comp in item.comps" :key="comp.url">
+              <a :href="comp.url" target="_blank" rel="noreferrer">{{ comp.title }}</a>
+              — {{ comp.price }} PLN · {{ comp.kind === 'sold' ? 'sprzedane' : 'cena wywoławcza' }}
+              · {{ formatCompDate(comp.date) }} · {{ comp.source }}
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="card">
         <h2>Jak fotografować</h2>
         <p class="sub">Zalecana liczba zdjęć: {{ item.recommendedPhotoCount }}</p>
         <ul class="shots">
@@ -184,7 +294,16 @@ h2 { margin: 0 0 10px; font-size: 18px; }
 .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
 .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #374151; }
-input, select { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; }
+input, select, textarea { border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; font: inherit; }
+.listing-fields { margin-top: 12px; }
+.draft-label { margin: 8px 0 12px; }
+.price-summary p { margin: 4px 0; }
+.note { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px; padding: 10px; color: #9a3412; font-size: 14px; }
+.comps { margin-top: 16px; }
+.comps h3 { margin: 0 0 8px; font-size: 15px; }
+.comps ul { margin: 0; padding-left: 18px; }
+.comps li { margin: 6px 0; font-size: 14px; }
+.comps a { color: #6d28d9; }
 .shots { margin: 0; padding-left: 18px; }
 .shots li { margin: 4px 0; }
 .shots li.done { color: #047857; }

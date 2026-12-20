@@ -1,6 +1,14 @@
 import { getPool } from '../database.js';
 import type { Owner } from './ListingRepository.js';
-import type { GroupingSource, ItemCondition, ItemFolder, PhotoQuality, Shot } from '../../types/Item.types.js';
+import type {
+  GroupingSource,
+  ItemCondition,
+  ItemFolder,
+  PhotoQuality,
+  PriceBasis,
+  PriceComp,
+  Shot,
+} from '../../types/Item.types.js';
 
 function toISO(val: unknown): string | undefined {
   if (val == null) return undefined;
@@ -19,15 +27,23 @@ function parseJson<T>(value: unknown, fallback: T): T {
 }
 
 function rowToItem(row: Record<string, unknown>): ItemFolder {
+  const windowDays = row.price_window_days == null ? null : Number(row.price_window_days);
   return {
     id: row.id as string,
     name: row.name as string,
     itemType: (row.item_type as string) ?? '',
     condition: (row.condition as ItemCondition | null) ?? null,
+    listingTitle: (row.listing_title as string) ?? '',
     description: (row.description as string) ?? '',
     listingPrice: row.listing_price == null ? null : Number(row.listing_price),
     floor: row.floor_price == null ? null : Number(row.floor_price),
     nextPriceDropDate: toISO(row.next_price_drop_at) ?? null,
+    priceBasis: (row.price_basis as PriceBasis | null) ?? null,
+    priceWindowDays: windowDays === 30 || windowDays === 90 ? windowDays : null,
+    priceNote: (row.price_note as string | null) ?? null,
+    comps: parseJson<PriceComp[]>(row.comps, []),
+    draftNote: (row.draft_note as string | null) ?? null,
+    researchedAt: toISO(row.researched_at) ?? null,
     photoIds: parseJson<string[]>(row.photo_ids, []),
     recommendedPhotoCount: Number(row.recommended_photo_count ?? 6),
     shotList: parseJson<Shot[]>(row.shot_list, []),
@@ -66,20 +82,28 @@ export const ItemFolderRepository = {
   async create(item: Omit<ItemFolder, 'createdAt' | 'updatedAt'>, owner?: Owner): Promise<ItemFolder> {
     const { rows } = await getPool().query(`
       INSERT INTO item_folders (
-        id, name, item_type, condition, description, listing_price, floor_price, next_price_drop_at,
+        id, name, item_type, condition, listing_title, description, listing_price, floor_price, next_price_drop_at,
+        price_basis, price_window_days, price_note, comps, draft_note, researched_at,
         photo_ids, recommended_photo_count, shot_list, covered_shots, missing_shots, photo_quality,
         grouping_source, session_id, user_id
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
       RETURNING *
     `, [
       item.id,
       item.name,
       item.itemType,
       item.condition,
+      item.listingTitle ?? '',
       item.description,
       item.listingPrice,
       item.floor,
       item.nextPriceDropDate,
+      item.priceBasis,
+      item.priceWindowDays,
+      item.priceNote,
+      JSON.stringify(item.comps ?? []),
+      item.draftNote,
+      item.researchedAt,
       JSON.stringify(item.photoIds),
       item.recommendedPhotoCount,
       JSON.stringify(item.shotList),
@@ -102,10 +126,17 @@ export const ItemFolderRepository = {
       ['name', 'name', (v) => v],
       ['itemType', 'item_type', (v) => v],
       ['condition', 'condition', (v) => v],
+      ['listingTitle', 'listing_title', (v) => v],
       ['description', 'description', (v) => v],
       ['listingPrice', 'listing_price', (v) => v],
       ['floor', 'floor_price', (v) => v],
       ['nextPriceDropDate', 'next_price_drop_at', (v) => v],
+      ['priceBasis', 'price_basis', (v) => v],
+      ['priceWindowDays', 'price_window_days', (v) => v],
+      ['priceNote', 'price_note', (v) => v],
+      ['comps', 'comps', (v) => JSON.stringify(v)],
+      ['draftNote', 'draft_note', (v) => v],
+      ['researchedAt', 'researched_at', (v) => v],
       ['photoIds', 'photo_ids', (v) => JSON.stringify(v)],
       ['recommendedPhotoCount', 'recommended_photo_count', (v) => v],
       ['shotList', 'shot_list', (v) => JSON.stringify(v)],

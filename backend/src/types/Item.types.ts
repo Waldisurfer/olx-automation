@@ -6,6 +6,10 @@ export type GroupingSource = 'claude' | 'manual' | 'ungrouped';
 
 export type GroupingStatus = 'grouped' | 'ungrouped' | 'partial';
 
+export type PriceBasis = 'sales' | 'asking';
+
+export type CompKind = 'sold' | 'asking';
+
 export interface Shot {
   id: string;
   label: string;
@@ -16,15 +20,31 @@ export interface PhotoQuality {
   note: string;
 }
 
+export interface PriceComp {
+  title: string;
+  price: number;
+  kind: CompKind;
+  date: string | null;
+  source: string;
+  url: string;
+}
+
 export interface ItemFolder {
   id: string;
   name: string;
   itemType: string;
   condition: ItemCondition | null;
+  listingTitle: string;
   description: string;
   listingPrice: number | null;
   floor: number | null;
   nextPriceDropDate: string | null;
+  priceBasis: PriceBasis | null;
+  priceWindowDays: 30 | 90 | null;
+  priceNote: string | null;
+  comps: PriceComp[];
+  draftNote: string | null;
+  researchedAt: string | null;
   photoIds: string[];
   recommendedPhotoCount: number;
   shotList: Shot[];
@@ -90,10 +110,17 @@ export interface ItemFolderJson {
   itemType: string;
   condition: ItemCondition | null;
   photoIds: string[];
+  listingTitle: string;
   description: string;
   listingPrice: number | null;
   floor: number | null;
   nextPriceDropDate: string | null;
+  priceBasis: PriceBasis | null;
+  priceWindowDays: 30 | 90 | null;
+  priceNote: string | null;
+  comps: PriceComp[];
+  draftNote: string | null;
+  researchedAt: string | null;
   createdAt: string;
   recommendedPhotoCount: number;
   shotList: Shot[];

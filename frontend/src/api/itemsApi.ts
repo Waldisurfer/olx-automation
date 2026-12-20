@@ -22,8 +22,20 @@ export const itemsApi = {
     return data;
   },
 
-  async update(id: string, patch: { name?: string; itemType?: string; condition?: Condition | null }): Promise<ItemFolder> {
+  async update(id: string, patch: {
+    name?: string;
+    itemType?: string;
+    condition?: Condition | null;
+    listingTitle?: string;
+    description?: string;
+    listingPrice?: number | null;
+  }): Promise<ItemFolder> {
     const { data } = await apiClient.patch<ItemFolder>(`/items/${id}`, patch);
+    return data;
+  },
+
+  async research(id: string): Promise<ItemFolder> {
+    const { data } = await apiClient.post<ItemFolder>(`/items/${id}/research`);
     return data;
   },
 

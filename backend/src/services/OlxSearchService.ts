@@ -1,5 +1,6 @@
 import axios from 'axios';
 import * as cheerio from 'cheerio';
+import type { PriceComp } from '../types/Item.types.js';
 import type { SimilarListing } from '../types/Listing.types.js';
 
 const OLX_SEARCH_URL = 'https://www.olx.pl/oferty/q-';
@@ -13,6 +14,26 @@ export interface ListingWithDescription extends SimilarListing {
   description: string;
 }
 
+export interface MarketSearchResult {
+  comps: PriceComp[];
+  error: string | null;
+}
+
+interface OlxAd {
+  id?: number | string;
+  title?: string;
+  url?: string;
+  status?: string;
+  isActive?: boolean;
+  createdTime?: string;
+  lastRefreshTime?: string;
+  price?: {
+    free?: boolean;
+    exchange?: boolean;
+    regularPrice?: { value?: number } | null;
+  } | null;
+}
+
 export const OlxSearchService = {
   async findSimilar(keywords: string, _categoryId?: number): Promise<SimilarListing[]> {
     try {
@@ -20,6 +41,19 @@ export const OlxSearchService = {
     } catch (err) {
       console.warn('[OlxSearch] Scrape failed:', err);
       return [];
+    }
+  },
+
+  async findMarketComps(keywords: string): Promise<MarketSearchResult> {
+    try {
+      const html = await fetchHtml(searchUrl(keywords));
+      const fromState = parsePrerenderedAds(html);
+      const comps = fromState.length > 0 ? fromState : parseCards(html).map(cardToAskingComp);
+      return { comps, error: null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Nie udało się pobrać ofert OLX.';
+      console.warn('[OlxSearch] Market search failed:', err);
+      return { comps: [], error: `Wyszukiwanie OLX nie powiodło się: ${message}` };
     }
   },
 
@@ -43,9 +77,19 @@ export const OlxSearchService = {
   },
 };
 
+function searchUrl(keywords: string): string {
+  const slug = encodeURIComponent(keywords.trim().replace(/\s+/g, '-'));
+  return `${OLX_SEARCH_URL}${slug}/`;
+}
+
+async function fetchHtml(url: string): Promise<string> {
+  const { data } = await axios.get<string>(url, { headers: HEADERS, timeout: 15000 });
+  return data;
+}
+
 async function scrapeDescription(listingUrl: string): Promise<string> {
   try {
-    const { data } = await axios.get<string>(listingUrl, { headers: HEADERS, timeout: 8000 });
+    const data = await fetchHtml(listingUrl);
     const $ = cheerio.load(data);
     const desc =
       $('[data-cy="ad_description"] div').text().trim() ||
@@ -59,15 +103,80 @@ async function scrapeDescription(listingUrl: string): Promise<string> {
 }
 
 async function scrapeOlx(keywords: string): Promise<SimilarListing[]> {
-  const slug = encodeURIComponent(keywords.trim().replace(/\s+/g, '-'));
-  const url = `${OLX_SEARCH_URL}${slug}/`;
+  const html = await fetchHtml(searchUrl(keywords));
+  const fromState = parsePrerenderedAds(html);
+  if (fromState.length > 0) {
+    return fromState
+      .filter((comp) => comp.kind === 'asking')
+      .map((comp) => ({
+        olxId: comp.url.split('-').pop() ?? comp.url,
+        title: comp.title,
+        price: comp.price,
+        url: comp.url,
+      }))
+      .slice(0, 20);
+  }
+  return parseCards(html);
+}
 
-  const { data } = await axios.get<string>(url, { headers: HEADERS, timeout: 10000 });
+function parsePrerenderedAds(html: string): PriceComp[] {
+  const marker = 'window.__PRERENDERED_STATE__= ';
+  const start = html.indexOf(marker);
+  if (start < 0) return [];
 
-  const $ = cheerio.load(data);
+  try {
+    const literal = extractJsStringLiteral(html.slice(start + marker.length));
+    if (!literal) return [];
+    const state = JSON.parse(literal) as { listing?: { listing?: { ads?: OlxAd[] } } };
+    const ads = state.listing?.listing?.ads ?? [];
+    return ads.map(adToComp).filter((comp): comp is PriceComp => comp != null);
+  } catch (err) {
+    console.warn('[OlxSearch] Could not parse prerendered state:', err);
+    return [];
+  }
+}
+
+function extractJsStringLiteral(source: string): string | null {
+  if (!source.startsWith('"')) return null;
+  for (let i = 1; i < source.length; i++) {
+    if (source[i] === '\\') {
+      i += 1;
+      continue;
+    }
+    if (source[i] === '"') {
+      return JSON.parse(source.slice(0, i + 1)) as string;
+    }
+  }
+  return null;
+}
+
+function adToComp(ad: OlxAd): PriceComp | null {
+  const title = (ad.title ?? '').trim();
+  const url = (ad.url ?? '').trim();
+  const price = ad.price?.regularPrice?.value;
+  if (!title || !url || ad.price?.free || ad.price?.exchange) return null;
+  if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return null;
+
+  const sold = isOlxSold(ad);
+  return {
+    title,
+    price,
+    kind: sold ? 'sold' : 'asking',
+    date: sold ? (ad.lastRefreshTime ?? ad.createdTime ?? null) : (ad.lastRefreshTime ?? ad.createdTime ?? null),
+    source: 'olx',
+    url,
+  };
+}
+
+function isOlxSold(ad: OlxAd): boolean {
+  const status = (ad.status ?? '').toLowerCase();
+  return status === 'sold' || status === 'closed_sold';
+}
+
+function parseCards(html: string): SimilarListing[] {
+  const $ = cheerio.load(html);
   const results: SimilarListing[] = [];
 
-  // OLX listing cards — selectors as of 2024/2025
   $('[data-cy="l-card"]').each((_i, el) => {
     const $el = $(el);
 
@@ -96,4 +205,15 @@ async function scrapeOlx(keywords: string): Promise<SimilarListing[]> {
   });
 
   return results.slice(0, 20);
+}
+
+function cardToAskingComp(listing: SimilarListing): PriceComp {
+  return {
+    title: listing.title,
+    price: listing.price,
+    kind: 'asking',
+    date: null,
+    source: 'olx',
+    url: listing.url,
+  };
 }

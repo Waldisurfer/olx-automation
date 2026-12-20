@@ -40,6 +40,7 @@ async function runMigrations(pool: pg.Pool): Promise<void> {
     '004_auth.sql',
     '005_price_controls.sql',
     '006_item_folders.sql',
+    '007_item_pricing.sql',
   ];
 
   for (const file of files) {

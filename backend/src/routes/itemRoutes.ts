@@ -57,8 +57,19 @@ itemRouter.patch('/:id', async (req: AuthRequest, res, next) => {
       name: z.string().min(1).max(80).optional(),
       itemType: z.string().max(80).optional(),
       condition: ConditionEnum.nullable().optional(),
+      listingTitle: z.string().max(70).optional(),
+      description: z.string().max(4000).optional(),
+      listingPrice: z.number().positive().nullable().optional(),
     }).parse(req.body);
     res.json(await IntakeService.updateItem(req.params.id, ownerOf(req), body));
+  } catch (err) {
+    next(err);
+  }
+});
+
+itemRouter.post('/:id/research', async (req: AuthRequest, res, next) => {
+  try {
+    res.json(await IntakeService.researchItem(req.params.id, ownerOf(req)));
   } catch (err) {
     next(err);
   }

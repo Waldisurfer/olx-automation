@@ -1,6 +1,14 @@
 import type { SimilarListing, PriceSuggestion } from '../types/Listing.types.js';
+import type { PriceComp } from '../types/Item.types.js';
+import { applyPriceWindow, roundAskingPrice } from './priceWindow.js';
 
 export const PricingService = {
+  fromComps(comps: PriceComp[]) {
+    return applyPriceWindow(comps);
+  },
+
+  roundAskingPrice,
+
   suggest(listings: SimilarListing[]): PriceSuggestion {
     if (listings.length === 0) {
       return { suggestedPrice: 0, averagePrice: 0, minPrice: 0, maxPrice: 0, sampleSize: 0, similarListings: [] };

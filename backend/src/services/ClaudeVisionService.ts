@@ -6,7 +6,7 @@ import { config } from '../config/AppConfig.js';
 import { WebSearchService } from './WebSearchService.js';
 import type { PhotoAnalysisResult, ItemMetadata, VerificationResult, DocumentExtractResult } from '../types/Claude.types.js';
 import type { Listing } from '../types/Listing.types.js';
-import type { ClaudeGroupInput, ClaudePhotoNote } from '../types/Item.types.js';
+import type { ClaudeGroupInput, ClaudePhotoNote, ItemFolder } from '../types/Item.types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const UPLOADS_DIR = join(__dirname, '../../uploads');
@@ -147,6 +147,25 @@ const GROUP_TOOL: Anthropic.Tool = {
       },
     },
     required: ['groups'],
+  },
+};
+
+const DRAFT_TOOL: Anthropic.Tool = {
+  name: 'draft_listing',
+  description: 'Write a Polish OLX title and description using only facts visible in the photos or given in the item record',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      title: {
+        type: 'string',
+        description: 'Tytuł ogłoszenia po polsku, max 70 znaków. Tylko fakty ze zdjęć lub karty przedmiotu.',
+      },
+      description: {
+        type: 'string',
+        description: 'Opis po polsku. Nie wymyślaj marki, modelu, wymiarów, przebiegu ani wyposażenia, którego nie widać i którego nie ma w danych przedmiotu.',
+      },
+    },
+    required: ['title', 'description'],
   },
 };
 
@@ -473,6 +492,64 @@ Zasady:
     if (!toolUse || toolUse.type !== 'tool_use') throw new Error('Claude did not return photo groups');
     const input = toolUse.input as { groups?: ClaudeGroupInput[] };
     return { groups: input.groups ?? [], photos: (input.groups ?? []).flatMap((g) => g.photos ?? []) };
+  },
+
+  async draftItemListing(item: Pick<ItemFolder, 'name' | 'itemType' | 'condition' | 'photoIds'>): Promise<{ title: string; description: string }> {
+    if (!config.anthropic.apiKey) throw new Error('Missing Anthropic API key');
+
+    const imageContents: Anthropic.ImageBlockParam[] = [];
+    for (const fileId of item.photoIds.slice(0, 8)) {
+      try {
+        const data = readFileSync(join(UPLOADS_DIR, `${fileId}.jpg`)).toString('base64');
+        imageContents.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } });
+      } catch {
+        // skip missing files
+      }
+    }
+
+    const record = [
+      `Nazwa: ${item.name || '(brak)'}`,
+      `Rodzaj: ${item.itemType || '(brak)'}`,
+      `Stan w karcie: ${item.condition ?? '(nie oceniono)'}`,
+    ].join('\n');
+
+    const response = await client.messages.create({
+      model: config.anthropic.model,
+      max_tokens: 1200,
+      tools: [DRAFT_TOOL],
+      tool_choice: { type: 'tool', name: 'draft_listing' },
+      system: `Jesteś asystentem sprzedawcy na OLX. Piszesz tytuł i opis po polsku.
+Używasz wyłącznie tego, co widać na zdjęciach, oraz danych z karty przedmiotu.
+Nie wymyślasz marki, modelu, rozmiaru, roku, przebiegu, wyposażenia ani wad, których nie widać i których nie podano.
+Jeśli czegoś nie wiesz, pomiń to. Nie podawaj ceny.`,
+      messages: [{
+        role: 'user',
+        content: [
+          ...imageContents,
+          {
+            type: 'text',
+            text: `Napisz tytuł i opis ogłoszenia na podstawie zdjęć i karty przedmiotu.
+
+Karta przedmiotu:
+${record}
+
+Zasady:
+- Tytuł max 70 znaków, konkretny, po polsku.
+- Opis: 2-5 krótkich akapitów albo punktów.
+- Stan opisz tylko jeśli widać go na zdjęciach albo jest w karcie.
+- Nie dopisuj specyfikacji, których nie widać.`,
+          },
+        ],
+      }],
+    });
+
+    const toolUse = response.content.find((b) => b.type === 'tool_use');
+    if (!toolUse || toolUse.type !== 'tool_use') throw new Error('Claude did not return a listing draft');
+    const input = toolUse.input as { title?: string; description?: string };
+    const title = (input.title ?? '').trim();
+    const description = (input.description ?? '').trim();
+    if (!title || !description) throw new Error('Claude returned an empty listing draft');
+    return { title, description };
   },
 
   async assessItemPhotos(fileIds: string[]): Promise<{ coveredShots: string[]; photos: ClaudePhotoNote[] }> {

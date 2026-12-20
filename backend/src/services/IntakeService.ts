@@ -14,6 +14,7 @@ import type {
 import { ClaudeVisionService } from './ClaudeVisionService.js';
 import { ImageStorageService } from './ImageStorageService.js';
 import { ItemFolderService } from './ItemFolderService.js';
+import { MarketLookupService } from './MarketLookupService.js';
 import {
   CLAUDE_FAILED_ERROR,
   CLAUDE_MISSING_KEY_ERROR,
@@ -60,9 +61,16 @@ async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFol
     itemType: group.itemType,
     condition: group.condition,
     description: '',
+    listingTitle: '',
     listingPrice: null,
     floor: null,
     nextPriceDropDate: null,
+    priceBasis: null,
+    priceWindowDays: null,
+    priceNote: null,
+    comps: [],
+    draftNote: null,
+    researchedAt: null,
     photoIds: group.photoIds,
     recommendedPhotoCount: guidance.recommendedPhotoCount,
     shotList: guidance.shotList,
@@ -196,15 +204,69 @@ export const IntakeService = {
     return { photoIds, photoQuality, batches };
   },
 
-  async updateItem(id: string, ownerInput: Owner, patch: { name?: string; itemType?: string; condition?: ItemFolder['condition'] }): Promise<ItemFolder> {
+  async researchItem(id: string, ownerInput: Owner): Promise<ItemFolder> {
+    const item = await this.getItem(id, ownerInput);
+    const lookup = await MarketLookupService.lookup(item);
+
+    let listingTitle = item.listingTitle;
+    let description = item.description;
+    let draftNote: string | null = item.draftNote;
+
+    if (!config.anthropic.apiKey) {
+      listingTitle = '';
+      description = '';
+      draftNote = 'Szkic wymaga klucza ANTHROPIC_API_KEY.';
+    } else {
+      try {
+        const draft = await ClaudeVisionService.draftItemListing(item);
+        listingTitle = draft.title;
+        description = draft.description;
+        draftNote = null;
+      } catch (err) {
+        console.warn('[Intake] Draft generation failed:', err);
+        listingTitle = item.listingTitle;
+        description = item.description;
+        draftNote = 'Nie udało się napisać szkicu. Spróbuj ponownie.';
+      }
+    }
+
+    const updated = await ItemFolderRepository.update(id, {
+      listingPrice: lookup.listingPrice,
+      floor: lookup.floor,
+      priceBasis: lookup.basis,
+      priceWindowDays: lookup.windowDays,
+      priceNote: lookup.note,
+      comps: lookup.usedComps,
+      listingTitle,
+      description,
+      draftNote,
+      researchedAt: new Date().toISOString(),
+    });
+    if (!updated) throw httpError(404, 'Item not found');
+    ItemFolderService.writeItem(updated);
+    return updated;
+  },
+
+  async updateItem(id: string, ownerInput: Owner, patch: {
+    name?: string;
+    itemType?: string;
+    condition?: ItemFolder['condition'];
+    listingTitle?: string;
+    description?: string;
+    listingPrice?: number | null;
+  }): Promise<ItemFolder> {
     const item = await this.getItem(id, ownerInput);
     const name = patch.name?.trim() || item.name;
     const itemType = patch.itemType?.trim() || item.itemType || name;
     const shot = shotListForItem(itemType, name);
+    const listingPrice = patch.listingPrice === undefined ? item.listingPrice : patch.listingPrice;
     const updated = await ItemFolderRepository.update(id, {
       name,
       itemType,
       condition: patch.condition === undefined ? item.condition : patch.condition,
+      listingTitle: patch.listingTitle === undefined ? item.listingTitle : patch.listingTitle.trim(),
+      description: patch.description === undefined ? item.description : patch.description,
+      listingPrice,
       recommendedPhotoCount: shot.recommendedPhotoCount,
       shotList: shot.shots,
       missingShots: item.coveredShots.length > 0 ? missingShots(shot.shots, item.coveredShots) : shot.shots,

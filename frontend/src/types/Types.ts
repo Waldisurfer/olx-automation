@@ -134,15 +134,34 @@ export interface PhotoQuality {
   note: string;
 }
 
+export type PriceBasis = 'sales' | 'asking';
+export type CompKind = 'sold' | 'asking';
+
+export interface PriceComp {
+  title: string;
+  price: number;
+  kind: CompKind;
+  date: string | null;
+  source: string;
+  url: string;
+}
+
 export interface ItemFolder {
   id: string;
   name: string;
   itemType: string;
   condition: Condition | null;
+  listingTitle: string;
   description: string;
   listingPrice: number | null;
   floor: number | null;
   nextPriceDropDate: string | null;
+  priceBasis: PriceBasis | null;
+  priceWindowDays: 30 | 90 | null;
+  priceNote: string | null;
+  comps: PriceComp[];
+  draftNote: string | null;
+  researchedAt: string | null;
   photoIds: string[];
   recommendedPhotoCount: number;
   shotList: Shot[];
