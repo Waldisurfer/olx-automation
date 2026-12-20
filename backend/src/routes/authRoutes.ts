@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { OlxAuthService } from '../services/OlxAuthService.js';
 import { AllegroAuthService, allegroCredentialsConfigured } from '../services/AllegroAuthService.js';
+import { VintedSessionService } from '../services/VintedSessionService.js';
 import { getMarketplaceConnections } from '../services/marketplacePublish.js';
 
 export const authRouter = Router();
@@ -85,4 +86,21 @@ authRouter.delete('/allegro/disconnect', async (_req, res, next) => {
   } catch (err) {
     next(err);
   }
+});
+
+authRouter.get('/vinted/status', (_req, res) => {
+  res.json(VintedSessionService.getStatus());
+});
+
+authRouter.post('/vinted/login', async (_req, res, next) => {
+  try {
+    res.json(await VintedSessionService.completeSellerLogin());
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete('/vinted/disconnect', (_req, res) => {
+  VintedSessionService.disconnect();
+  res.json({ ok: true });
 });

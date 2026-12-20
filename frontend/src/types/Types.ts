@@ -217,6 +217,11 @@ export interface ItemFolder {
   allegroPublishStatus: MarketplacePublishStatus | null;
   allegroPublishError: string | null;
   allegroPriceUpdateError: string | null;
+  vintedListingId: string | null;
+  vintedListingUrl: string | null;
+  vintedPublishStatus: MarketplacePublishStatus | null;
+  vintedPublishError: string | null;
+  vintedPriceUpdateError: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -230,6 +235,7 @@ export interface MarketplaceConnection {
 export interface MarketplaceConnections {
   olx: MarketplaceConnection;
   allegro: MarketplaceConnection;
+  vinted: MarketplaceConnection;
 }
 
 export interface IntakeBatch {

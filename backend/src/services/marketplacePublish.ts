@@ -13,13 +13,17 @@ import {
 import { ItemFolderService } from './ItemFolderService.js';
 import { ListingPublisher } from './ListingPublisher.js';
 import { OlxAuthService } from './OlxAuthService.js';
+import { VintedPublisher } from './VintedPublisher.js';
+import { VintedSessionService } from './VintedSessionService.js';
 import { buildOlxAdvertPayloadFromItem, olxErrorMessage } from './olxAdvert.js';
 import { MISSING_PUBLIC_PHOTO_URL, isPublicPhotoBaseUrl, publicPhotoUrls } from './publicPhotoUrl.js';
+import { VINTED_NEEDS_LOGIN, vintedErrorMessage } from './vintedListing.js';
 
 export const OLX_NOT_CONNECTED =
   'OLX nie jest połączone. Brak OLX_CLIENT_ID, OLX_CLIENT_SECRET albo tokenu użytkownika.';
 export const ALLEGRO_NOT_CONNECTED =
   'Allegro nie jest połączone. Brak ALLEGRO_CLIENT_ID, ALLEGRO_CLIENT_SECRET albo tokenu użytkownika.';
+export { VINTED_NEEDS_LOGIN };
 
 export interface MarketplaceConnection {
   connected: boolean;
@@ -30,10 +34,11 @@ export interface MarketplaceConnection {
 export interface MarketplaceConnections {
   olx: MarketplaceConnection;
   allegro: MarketplaceConnection;
+  vinted: MarketplaceConnection;
 }
 
 export interface MarketplacePublishOutcome {
-  marketplace: 'olx' | 'allegro';
+  marketplace: 'olx' | 'allegro' | 'vinted';
   status: MarketplacePublishStatus;
   advertId: string | null;
   url: string | null;
@@ -49,6 +54,10 @@ export interface PublishDeps {
   updateAllegroOffer: (item: ItemFolder, imageUrls: string[]) => Promise<void>;
   updateOlxPrice: (advertId: string, price: number) => Promise<void>;
   updateAllegroPrice: (offerId: string, price: number) => Promise<void>;
+  vintedPhotoPaths: (item: ItemFolder) => string[];
+  createVintedListing: (item: ItemFolder, photoPaths: string[]) => Promise<{ id: string; url: string | null }>;
+  updateVintedListing: (item: ItemFolder, photoPaths: string[]) => Promise<void>;
+  updateVintedPrice: (listingId: string, price: number) => Promise<void>;
 }
 
 function connectionFromStatus(status: {
@@ -71,6 +80,7 @@ export async function getMarketplaceConnections(): Promise<MarketplaceConnection
   return {
     olx: connectionFromStatus(olx, OLX_NOT_CONNECTED),
     allegro: connectionFromStatus(allegro, ALLEGRO_NOT_CONNECTED),
+    vinted: connectionFromStatus(VintedSessionService.getStatus(), VINTED_NEEDS_LOGIN),
   };
 }
 
@@ -124,14 +134,18 @@ export const defaultPublishDeps: PublishDeps = {
   updateAllegroPrice: async (offerId, price) => {
     await allegroApi.patch(`/sale/product-offers/${offerId}`, buildAllegroPricePatch(price));
   },
+  vintedPhotoPaths: (item) => VintedPublisher.photoPathsForItem(item),
+  createVintedListing: (item, photoPaths) => VintedPublisher.createListing(item, photoPaths),
+  updateVintedListing: (item, photoPaths) => VintedPublisher.updateListing(item, photoPaths),
+  updateVintedPrice: (listingId, price) => VintedPublisher.updatePrice(listingId, price),
 };
 
-function skipped(marketplace: 'olx' | 'allegro', reason: string): MarketplacePublishOutcome {
+function skipped(marketplace: 'olx' | 'allegro' | 'vinted', reason: string): MarketplacePublishOutcome {
   return { marketplace, status: 'not_connected', advertId: null, url: null, error: reason };
 }
 
 function failed(
-  marketplace: 'olx' | 'allegro',
+  marketplace: 'olx' | 'allegro' | 'vinted',
   error: string,
   advertId: string | null,
   url: string | null,
@@ -139,7 +153,7 @@ function failed(
   return { marketplace, status: 'failed', advertId, url, error };
 }
 
-function published(marketplace: 'olx' | 'allegro', advertId: string, url: string | null): MarketplacePublishOutcome {
+function published(marketplace: 'olx' | 'allegro' | 'vinted', advertId: string, url: string | null): MarketplacePublishOutcome {
   return { marketplace, status: 'published', advertId, url, error: null };
 }
 
@@ -193,6 +207,34 @@ async function publishAllegro(
   }
 }
 
+async function publishVinted(
+  item: ItemFolder,
+  connections: MarketplaceConnections,
+  deps: PublishDeps,
+): Promise<MarketplacePublishOutcome> {
+  if (!connections.vinted.connected) {
+    return skipped('vinted', connections.vinted.reason ?? VINTED_NEEDS_LOGIN);
+  }
+  const photoPaths = deps.vintedPhotoPaths(item);
+  try {
+    if (item.vintedListingId) {
+      await deps.updateVintedListing(item, photoPaths);
+      return published('vinted', item.vintedListingId, item.vintedListingUrl);
+    }
+    const created = await deps.createVintedListing(item, photoPaths);
+    if (!created.id) {
+      return failed('vinted', 'Vinted nie pokazało opublikowanego ogłoszenia.', item.vintedListingId, item.vintedListingUrl);
+    }
+    return published('vinted', created.id, created.url);
+  } catch (err) {
+    const message = vintedErrorMessage(err);
+    if (message === VINTED_NEEDS_LOGIN || /wymaga logowania/i.test(message)) {
+      return skipped('vinted', VINTED_NEEDS_LOGIN);
+    }
+    return failed('vinted', message, item.vintedListingId, item.vintedListingUrl);
+  }
+}
+
 function photoUrlsForPublish(item: ItemFolder, baseUrl: string): { imageUrls: string[] | null; photoError: string | null } {
   if (!isPublicPhotoBaseUrl(baseUrl)) {
     return { imageUrls: null, photoError: MISSING_PUBLIC_PHOTO_URL };
@@ -210,13 +252,14 @@ export async function publishItemToMarketplaces(
 ): Promise<{ itemPatch: Partial<ItemFolder>; results: MarketplacePublishOutcome[] }> {
   const connections = await deps.getConnections();
   const photos = photoUrlsForPublish(item, deps.publicBaseUrl());
-  const [olx, allegro] = await Promise.all([
+  const [olx, allegro, vinted] = await Promise.all([
     publishOlx(item, connections, photos.imageUrls, photos.photoError, deps),
     publishAllegro(item, connections, photos.imageUrls, photos.photoError, deps),
+    publishVinted(item, connections, deps),
   ]);
 
   return {
-    results: [olx, allegro],
+    results: [olx, allegro, vinted],
     itemPatch: {
       olxAdvertId: olx.advertId ?? item.olxAdvertId,
       olxAdvertUrl: olx.url ?? item.olxAdvertUrl,
@@ -226,6 +269,10 @@ export async function publishItemToMarketplaces(
       allegroOfferUrl: allegro.url ?? item.allegroOfferUrl,
       allegroPublishStatus: allegro.status,
       allegroPublishError: allegro.error,
+      vintedListingId: vinted.status === 'published' ? (vinted.advertId ?? item.vintedListingId) : item.vintedListingId,
+      vintedListingUrl: vinted.status === 'published' ? (vinted.url ?? item.vintedListingUrl) : item.vintedListingUrl,
+      vintedPublishStatus: vinted.status,
+      vintedPublishError: vinted.error,
     },
   };
 }
@@ -249,6 +296,7 @@ export async function syncPublishedAdPrices(
   const patch: Partial<ItemFolder> = {
     olxPriceUpdateError: null,
     allegroPriceUpdateError: null,
+    vintedPriceUpdateError: null,
   };
 
   if (item.olxAdvertId) {
@@ -277,6 +325,19 @@ export async function syncPublishedAdPrices(
     }
   }
 
+  if (item.vintedListingId) {
+    try {
+      const connections = await deps.getConnections();
+      if (!connections.vinted.connected) {
+        patch.vintedPriceUpdateError = connections.vinted.reason ?? VINTED_NEEDS_LOGIN;
+      } else {
+        await deps.updateVintedPrice(item.vintedListingId, newPrice);
+      }
+    } catch (err) {
+      patch.vintedPriceUpdateError = vintedErrorMessage(err);
+    }
+  }
+
   return patch;
 }
 
@@ -285,7 +346,7 @@ export async function persistRemotePriceSync(
   newPrice: number,
   deps: PublishDeps = defaultPublishDeps,
 ): Promise<ItemFolder> {
-  if (!item.olxAdvertId && !item.allegroOfferId) return item;
+  if (!item.olxAdvertId && !item.allegroOfferId && !item.vintedListingId) return item;
   const patch = await syncPublishedAdPrices(item, newPrice, deps);
   const updated = await ItemFolderRepository.update(item.id, patch);
   if (!updated) return item;

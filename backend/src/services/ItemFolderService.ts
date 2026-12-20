@@ -60,6 +60,11 @@ function toJson(item: ItemFolder): ItemFolderJson {
     allegroPublishStatus: item.allegroPublishStatus ?? null,
     allegroPublishError: item.allegroPublishError ?? null,
     allegroPriceUpdateError: item.allegroPriceUpdateError ?? null,
+    vintedListingId: item.vintedListingId ?? null,
+    vintedListingUrl: item.vintedListingUrl ?? null,
+    vintedPublishStatus: item.vintedPublishStatus ?? null,
+    vintedPublishError: item.vintedPublishError ?? null,
+    vintedPriceUpdateError: item.vintedPriceUpdateError ?? null,
   };
 }
 

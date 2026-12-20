@@ -92,6 +92,11 @@ function rowToItem(row: Record<string, unknown>): ItemFolder {
     allegroPublishStatus: parsePublishStatus(row.allegro_publish_status),
     allegroPublishError: parseText(row.allegro_publish_error),
     allegroPriceUpdateError: parseText(row.allegro_price_update_error),
+    vintedListingId: parseText(row.vinted_listing_id),
+    vintedListingUrl: parseText(row.vinted_listing_url),
+    vintedPublishStatus: parsePublishStatus(row.vinted_publish_status),
+    vintedPublishError: parseText(row.vinted_publish_error),
+    vintedPriceUpdateError: parseText(row.vinted_price_update_error),
     createdAt: toISO(row.created_at) ?? '',
     updatedAt: toISO(row.updated_at) ?? '',
     userId: row.user_id == null ? undefined : Number(row.user_id),
@@ -236,6 +241,11 @@ export const ItemFolderRepository = {
       ['allegroPublishStatus', 'allegro_publish_status', (v) => v],
       ['allegroPublishError', 'allegro_publish_error', (v) => v],
       ['allegroPriceUpdateError', 'allegro_price_update_error', (v) => v],
+      ['vintedListingId', 'vinted_listing_id', (v) => v],
+      ['vintedListingUrl', 'vinted_listing_url', (v) => v],
+      ['vintedPublishStatus', 'vinted_publish_status', (v) => v],
+      ['vintedPublishError', 'vinted_publish_error', (v) => v],
+      ['vintedPriceUpdateError', 'vinted_price_update_error', (v) => v],
     ];
 
     for (const [key, column, serialize] of map) {

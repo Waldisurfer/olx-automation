@@ -121,6 +121,11 @@ async function persistItem(group: NormalizedGroup, owner: Owner, source: ItemFol
     allegroPublishStatus: null,
     allegroPublishError: null,
     allegroPriceUpdateError: null,
+    vintedListingId: null,
+    vintedListingUrl: null,
+    vintedPublishStatus: null,
+    vintedPublishError: null,
+    vintedPriceUpdateError: null,
   }, owner);
   ItemFolderService.writeItem(created);
   return created;

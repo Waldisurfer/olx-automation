@@ -90,6 +90,11 @@ export interface ItemFolder {
   allegroPublishStatus: MarketplacePublishStatus | null;
   allegroPublishError: string | null;
   allegroPriceUpdateError: string | null;
+  vintedListingId: string | null;
+  vintedListingUrl: string | null;
+  vintedPublishStatus: MarketplacePublishStatus | null;
+  vintedPublishError: string | null;
+  vintedPriceUpdateError: string | null;
   createdAt: string;
   updatedAt: string;
   userId?: number;
@@ -188,4 +193,9 @@ export interface ItemFolderJson {
   allegroPublishStatus: MarketplacePublishStatus | null;
   allegroPublishError: string | null;
   allegroPriceUpdateError: string | null;
+  vintedListingId: string | null;
+  vintedListingUrl: string | null;
+  vintedPublishStatus: MarketplacePublishStatus | null;
+  vintedPublishError: string | null;
+  vintedPriceUpdateError: string | null;
 }

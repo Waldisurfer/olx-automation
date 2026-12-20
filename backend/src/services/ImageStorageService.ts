@@ -41,6 +41,14 @@ export const ImageStorageService = {
     return `${config.publicBaseUrl}/uploads/${fileId}.jpg`;
   },
 
+  uploadsDir(): string {
+    return UPLOADS_DIR;
+  },
+
+  filePath(fileId: string): string {
+    return join(UPLOADS_DIR, `${fileId}.jpg`);
+  },
+
   exists(fileId: string): boolean {
     return existsSync(join(UPLOADS_DIR, `${fileId}.jpg`));
   },

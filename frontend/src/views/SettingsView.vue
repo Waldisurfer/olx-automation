@@ -11,9 +11,12 @@ const olxReason = ref('');
 const allegroConnected = ref(false);
 const allegroExpiresAt = ref('');
 const allegroReason = ref('');
+const vintedConnected = ref(false);
+const vintedReason = ref('');
 const isChecking = ref(true);
 const isConnecting = ref(false);
 const isConnectingAllegro = ref(false);
+const isConnectingVinted = ref(false);
 
 async function checkStatus() {
   isChecking.value = true;
@@ -26,6 +29,9 @@ async function checkStatus() {
     allegroConnected.value = allegro.data.connected;
     allegroExpiresAt.value = allegro.data.expiresAt ? new Date(allegro.data.expiresAt).toLocaleString('pl-PL') : '';
     allegroReason.value = allegro.data.reason ?? '';
+    const vinted = await apiClient.get<{ connected: boolean; reason?: string }>('/auth/vinted/status');
+    vintedConnected.value = vinted.data.connected;
+    vintedReason.value = vinted.data.reason ?? '';
   } finally {
     isChecking.value = false;
   }
@@ -88,6 +94,28 @@ async function disconnectAllegro() {
   notif.add('Rozłączono z Allegro.', 'info');
 }
 
+async function connectVinted() {
+  isConnectingVinted.value = true;
+  try {
+    notif.add('Otwieram Vinted. Zaloguj się samodzielnie — aplikacja nie wpisuje hasła.', 'info');
+    await apiClient.post('/auth/vinted/login');
+    await checkStatus();
+    notif.add('Zapisano sesję Vinted.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+    await checkStatus();
+  } finally {
+    isConnectingVinted.value = false;
+  }
+}
+
+async function disconnectVinted() {
+  await apiClient.delete('/auth/vinted/disconnect');
+  vintedConnected.value = false;
+  vintedReason.value = '';
+  notif.add('Usunięto zapisaną sesję Vinted.', 'info');
+}
+
 onMounted(checkStatus);
 </script>
 
@@ -136,6 +164,26 @@ onMounted(checkStatus);
     </section>
 
     <section class="card">
+      <h2>Konto Vinted</h2>
+
+      <div v-if="isChecking" class="checking">Sprawdzanie...</div>
+      <template v-else>
+        <div class="status" :class="vintedConnected ? 'status--ok' : 'status--err'">
+          {{ vintedConnected ? '✓ Zapisano sesję Vinted' : '✗ Vinted wymaga logowania' }}
+          <span v-if="vintedReason" class="expires">{{ vintedReason }}</span>
+        </div>
+        <p class="hint">Prywatne konto Vinted nie ma publicznego API. Zaloguj się sam w oknie przeglądarki. Hasło nie jest zapisywane, a captcha i 2FA zostają po Twojej stronie.</p>
+
+        <div class="btn-row">
+          <AppButton v-if="!vintedConnected" :loading="isConnectingVinted" @click="connectVinted">
+            Zaloguj się na Vinted
+          </AppButton>
+          <AppButton v-else variant="danger" @click="disconnectVinted">Usuń sesję</AppButton>
+        </div>
+      </template>
+    </section>
+
+    <section class="card">
       <h2>Ważne informacje</h2>
       <div class="info-list">
         <div class="info-item">
@@ -168,6 +216,7 @@ h2 { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
 .status--err { color: #dc2626; }
 .expires { font-size: 12px; font-weight: 400; color: #6b7280; }
 .btn-row { display: flex; gap: 10px; }
+.hint { font-size: 13px; color: #6b7280; line-height: 1.5; margin: 0 0 14px; }
 .info-list { display: flex; flex-direction: column; gap: 16px; }
 .info-item { font-size: 14px; }
 .info-item p { color: #6b7280; margin: 6px 0; line-height: 1.6; }

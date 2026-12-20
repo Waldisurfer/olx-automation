@@ -28,6 +28,10 @@ export const config = {
     apiUrl: 'https://api.allegro.pl',
   },
 
+  vinted: {
+    baseUrl: process.env.VINTED_BASE_URL ?? 'https://www.vinted.pl',
+  },
+
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY ?? '',
     model: 'claude-opus-4-6',

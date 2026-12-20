@@ -226,14 +226,15 @@ async function publishListing() {
     connections.value = await itemsApi.marketplaceStatus();
     const olx = item.value.olxPublishStatus;
     const allegro = item.value.allegroPublishStatus;
-    if (olx === 'published' || allegro === 'published') {
+    const vinted = item.value.vintedPublishStatus;
+    if (olx === 'published' || allegro === 'published' || vinted === 'published') {
       publishMessage.value = 'Zakończono publikację na połączonych marketplace.';
       notif.add(publishMessage.value, 'success');
-    } else if (olx === 'not_connected' && allegro === 'not_connected') {
-      publishMessage.value = 'OLX i Allegro nie są połączone. Ogłoszenie nie zostało opublikowane.';
+    } else if (olx === 'not_connected' && allegro === 'not_connected' && vinted === 'not_connected') {
+      publishMessage.value = 'OLX, Allegro i Vinted nie są połączone. Ogłoszenie nie zostało opublikowane.';
       notif.add(publishMessage.value, 'info');
     } else {
-      publishMessage.value = item.value.olxPublishError || item.value.allegroPublishError || 'Publikacja nie powiodła się.';
+      publishMessage.value = item.value.olxPublishError || item.value.allegroPublishError || item.value.vintedPublishError || 'Publikacja nie powiodła się.';
       notif.add(publishMessage.value, 'error');
     }
   } catch (e) {
@@ -366,7 +367,7 @@ function qualityText(photoId: string): string {
 
         <div class="publish-box">
           <h3>Publikacja</h3>
-          <p class="sub">Publikuje tytuł, opis, cenę, zdjęcia i radę o wysyłce na połączone konta OLX i Allegro.</p>
+          <p class="sub">Publikuje tytuł, opis, cenę, zdjęcia i radę o wysyłce na połączone konta OLX, Allegro i Vinted. Vinted wymaga zapisanej sesji po Twoim własnym logowaniu.</p>
           <div class="market-status">
             <div>
               <strong>OLX:</strong>
@@ -386,9 +387,18 @@ function qualityText(photoId: string): string {
               <a v-if="item.allegroOfferUrl" :href="item.allegroOfferUrl" target="_blank" rel="noreferrer">Otwórz ofertę</a>
               <p v-if="item.allegroPriceUpdateError" class="note">Lokalna obniżka została zapisana, ale aktualizacja ceny na Allegro nie powiodła się: {{ item.allegroPriceUpdateError }}</p>
             </div>
+            <div>
+              <strong>Vinted:</strong>
+              {{ publishStatusLabel(item.vintedPublishStatus, connections?.vinted?.connected) }}
+              <span v-if="marketplaceReason(connections?.vinted?.connected, connections?.vinted?.reason, item.vintedPublishStatus, item.vintedPublishError, 'Vinted wymaga logowania.')">
+                — {{ marketplaceReason(connections?.vinted?.connected, connections?.vinted?.reason, item.vintedPublishStatus, item.vintedPublishError, 'Vinted wymaga logowania.') }}
+              </span>
+              <a v-if="item.vintedListingUrl" :href="item.vintedListingUrl" target="_blank" rel="noreferrer">Otwórz ogłoszenie</a>
+              <p v-if="item.vintedPriceUpdateError" class="note">Lokalna obniżka została zapisana, ale aktualizacja ceny na Vinted nie powiodła się: {{ item.vintedPriceUpdateError }}</p>
+            </div>
           </div>
           <p v-if="publishMessage" class="note">{{ publishMessage }}</p>
-          <AppButton v-if="item.status !== 'sold'" size="sm" :loading="isPublishing" @click="publishListing">Publikuj na OLX i Allegro</AppButton>
+          <AppButton v-if="item.status !== 'sold'" size="sm" :loading="isPublishing" @click="publishListing">Publikuj na OLX, Allegro i Vinted</AppButton>
         </div>
 
         <div class="selling">
