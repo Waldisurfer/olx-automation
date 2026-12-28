@@ -66,21 +66,63 @@ async function connect() {
   try {
     const { data } = await apiClient.get<{ url: string }>('/auth/olx/url');
     const win = window.open(data.url, '_blank', 'width=700,height=600');
-    // Poll for token
+    if (!win) {
+      notif.add('Przeglądarka zablokowała okno logowania OLX. Zezwól na wyskakujące okna i spróbuj ponownie.', 'error');
+      isConnecting.value = false;
+      return;
+    }
     const timer = setInterval(async () => {
       const { data: s } = await apiClient.get<{ connected: boolean }>('/auth/olx/status');
       if (s.connected) {
         clearInterval(timer);
-        win?.close();
+        win.close();
         await checkStatus();
         notif.add('Połączono z OLX!', 'success');
         isConnecting.value = false;
       }
     }, 2000);
-    setTimeout(() => { clearInterval(timer); isConnecting.value = false; }, 120000);
+    setTimeout(() => {
+      clearInterval(timer);
+      if (isConnecting.value) {
+        isConnecting.value = false;
+        notif.add('Logowanie OLX nie zostało dokończone. Sprawdź okno OLX i spróbuj ponownie.', 'error');
+      }
+    }, 120000);
   } catch (e) {
+    olxReason.value = (e as Error).message;
     notif.add((e as Error).message, 'error');
     isConnecting.value = false;
+  }
+}
+
+const olxAppConfigured = ref(false);
+const olxClientId = ref('');
+const olxClientSecret = ref('');
+const isSavingOlxApp = ref(false);
+
+async function loadOlxApp() {
+  try {
+    olxAppConfigured.value = (await apiClient.get<{ configured: boolean }>('/settings/olx-app')).data.configured;
+  } catch {
+    olxAppConfigured.value = false;
+  }
+}
+
+async function saveOlxApp() {
+  isSavingOlxApp.value = true;
+  try {
+    olxAppConfigured.value = (await apiClient.put<{ configured: boolean }>('/settings/olx-app', {
+      clientId: olxClientId.value,
+      clientSecret: olxClientSecret.value,
+    })).data.configured;
+    olxClientId.value = '';
+    olxClientSecret.value = '';
+    await checkStatus();
+    notif.add('Zapisano klucze aplikacji OLX. Teraz możesz kliknąć Połącz z OLX.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isSavingOlxApp.value = false;
   }
 }
 
@@ -143,6 +185,7 @@ async function disconnectVinted() {
 onMounted(() => {
   checkStatus();
   loadClaude();
+  loadOlxApp();
 });
 </script>
 
@@ -173,6 +216,13 @@ onMounted(() => {
           <span v-else-if="olxReason" class="expires">{{ olxReason }}</span>
         </div>
 
+        <p class="hint">Połącz z OLX otwiera logowanie na Twoje konto. Najpierw zapisz klucze aplikacji z developer.olx.pl. Bez nich przycisk nie ma czego otworzyć.</p>
+        <div class="key-stack">
+          <input v-model="olxClientId" type="text" autocomplete="off" placeholder="OLX_CLIENT_ID" class="key-input" />
+          <input v-model="olxClientSecret" type="password" autocomplete="off" placeholder="OLX_CLIENT_SECRET" class="key-input" />
+          <AppButton :loading="isSavingOlxApp" :disabled="!olxClientId.trim() || !olxClientSecret.trim()" @click="saveOlxApp">Zapisz klucze OLX</AppButton>
+        </div>
+        <p class="hint">{{ olxAppConfigured ? 'Klucze aplikacji OLX są zapisane.' : 'Brak kluczy aplikacji OLX.' }}</p>
         <div class="btn-row">
           <AppButton v-if="!olxConnected" :loading="isConnecting" @click="connect">
             Połącz z OLX
@@ -254,7 +304,8 @@ h2 { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
 .status--ok { color: #065f46; }
 .status--err { color: #dc2626; }
 .expires { font-size: 12px; font-weight: 400; color: #6b7280; }
-.btn-row { display: flex; gap: 10px; }
+.btn-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.key-stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .key-input { flex: 1; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; }
 .hint { font-size: 13px; color: #6b7280; line-height: 1.5; margin: 0 0 14px; }
 .info-list { display: flex; flex-direction: column; gap: 16px; }
