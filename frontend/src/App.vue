@@ -21,7 +21,7 @@ function logout() {
       <div class="links">
         <button @click="router.push('/dashboard')">Dashboard</button>
         <button @click="router.push('/sales')">Sprzedaże</button>
-        <button @click="router.push('/intake')">Wiele przedmiotów</button>
+        <button @click="router.push('/intake')">Szybkie wystawianie</button>
         <button @click="router.push('/listings/new')">+ Nowe</button>
         <button @click="router.push('/settings')">Ustawienia</button>
         <span class="user-info" v-if="auth.isLoggedIn">{{ auth.user?.email }}</span>

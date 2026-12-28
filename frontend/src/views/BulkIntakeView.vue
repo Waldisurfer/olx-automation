@@ -3,7 +3,6 @@ import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { uploadApi } from '@/api/uploadApi.js';
 import { itemsApi } from '@/api/itemsApi.js';
-import { useItemsStore } from '@/stores/useItemsStore.js';
 import { useNotificationStore } from '@/stores/useNotificationStore.js';
 import AppButton from '@/components/common/AppButton.vue';
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue';
@@ -12,40 +11,65 @@ import { photoCountLabel } from '@/utils/photoCount.js';
 import type { ItemFolder } from '@/types/Types.js';
 
 const router = useRouter();
-const store = useItemsStore();
 const notif = useNotificationStore();
 
 const isDragging = ref(false);
-const isUploading = ref(false);
-const isGrouping = ref(false);
-const uploadedIds = ref<string[]>([]);
-const groupingError = ref<string | null>(null);
-const selectedPhoto = ref<{ photoId: string; fromItemId: string | null } | null>(null);
-const newItemName = ref('');
+const isWorking = ref(false);
+const isPublishing = ref(false);
+const progress = ref('');
+const error = ref<string | null>(null);
+const claudeReady = ref(false);
+const auctions = ref<ItemFolder[]>([]);
+const ungroupedPhotoIds = ref<string[]>([]);
+const submitted = ref(false);
 
-onMounted(() => store.fetchAll());
+onMounted(async () => {
+  try {
+    claudeReady.value = (await itemsApi.claudeStatus()).configured;
+  } catch {
+    claudeReady.value = false;
+  }
+});
 
-const hasResults = computed(() => store.items.length > 0 || store.ungroupedPhotoIds.length > 0);
+const readyAuctions = computed(() => auctions.value.filter((item) =>
+  Boolean(item.listingTitle?.trim() && item.description?.trim() && item.listingPrice && item.photoIds.length),
+));
 
 async function handleFiles(files: FileList | File[]) {
   const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
   if (!arr.length) return;
-  if (uploadedIds.value.length + arr.length > 60) {
+  if (arr.length > 60) {
     notif.add('Maksymalnie 60 zdjęć w jednej partii.', 'error');
     return;
   }
-  isUploading.value = true;
+
+  isWorking.value = true;
+  submitted.value = false;
+  error.value = null;
+  auctions.value = [];
+  ungroupedPhotoIds.value = [];
+  progress.value = 'Wysyłam zdjęcia...';
+
   try {
-    const chunks: File[][] = [];
-    for (let i = 0; i < arr.length; i += 10) chunks.push(arr.slice(i, i + 10));
-    for (const chunk of chunks) {
-      const res = await uploadApi.uploadBulk(chunk);
-      uploadedIds.value.push(...res.fileIds);
+    const fileIds: string[] = [];
+    for (let i = 0; i < arr.length; i += 10) {
+      const res = await uploadApi.uploadBulk(arr.slice(i, i + 10));
+      fileIds.push(...res.fileIds);
+    }
+
+    progress.value = 'Rozdzielam przedmioty i przygotowuję aukcje...';
+    const result = await itemsApi.fastPrepare(fileIds);
+    auctions.value = result.items;
+    ungroupedPhotoIds.value = result.ungroupedPhotoIds;
+    if (result.items.length === 0) {
+      error.value = result.batch.groupingError || 'Nie udało się przygotować aukcji.';
     }
   } catch (e) {
-    notif.add((e as Error).message, 'error');
+    error.value = (e as Error).message;
+    notif.add(error.value, 'error');
   } finally {
-    isUploading.value = false;
+    isWorking.value = false;
+    progress.value = '';
   }
 }
 
@@ -54,74 +78,41 @@ function onDrop(e: DragEvent) {
   if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
 }
 
-async function groupPhotos() {
-  if (!uploadedIds.value.length) {
-    notif.add('Dodaj zdjęcia, zanim uruchomisz grupowanie.', 'error');
-    return;
-  }
-  isGrouping.value = true;
-  groupingError.value = null;
+async function submitAuctions() {
+  if (!readyAuctions.value.length) return;
+  isPublishing.value = true;
+  error.value = null;
   try {
-    const result = await itemsApi.processIntake(uploadedIds.value);
-    groupingError.value = result.batch.groupingError;
-    uploadedIds.value = [];
-    await store.fetchAll();
-    if (result.batch.groupingError) notif.add(result.batch.groupingError, 'info');
-    else notif.add(`Pogrupowano zdjęcia na ${result.items.length} przedmiotów.`, 'success');
+    auctions.value = await itemsApi.publishReady(readyAuctions.value.map((item) => item.id));
+    submitted.value = true;
+    const published = auctions.value.some((item) =>
+      item.olxPublishStatus === 'published'
+      || item.allegroPublishStatus === 'published'
+      || item.vintedPublishStatus === 'published',
+    );
+    notif.add(
+      published
+        ? 'Wystawiono aukcje na połączonych kontach.'
+        : 'Aukcje są gotowe, ale żadne konto marketplace nie jest połączone.',
+      published ? 'success' : 'info',
+    );
   } catch (e) {
-    notif.add((e as Error).message, 'error');
+    error.value = (e as Error).message;
+    notif.add(error.value, 'error');
   } finally {
-    isGrouping.value = false;
+    isPublishing.value = false;
   }
 }
 
-function onPhotoDragStart(e: DragEvent, photoId: string, fromItemId: string | null) {
-  e.dataTransfer?.setData('text/plain', JSON.stringify({ photoId, fromItemId }));
-}
-
-function readDrag(e: DragEvent): { photoId: string; fromItemId: string | null } | null {
-  const raw = e.dataTransfer?.getData('text/plain');
-  if (!raw) return selectedPhoto.value;
-  try {
-    return JSON.parse(raw) as { photoId: string; fromItemId: string | null };
-  } catch {
-    return null;
-  }
-}
-
-async function movePhoto(photoId: string, fromItemId: string | null, toItemId: string | 'new', name?: string) {
-  try {
-    const result = await itemsApi.assign({ photoId, fromItemId, toItemId, newItemName: name });
-    store.setItems(result.items);
-    store.ungroupedPhotoIds = result.ungroupedPhotoIds;
-    selectedPhoto.value = null;
-    newItemName.value = '';
-  } catch (e) {
-    notif.add((e as Error).message, 'error');
-  }
-}
-
-async function onDropToItem(e: DragEvent, item: ItemFolder) {
-  const payload = readDrag(e);
-  if (!payload) return;
-  if (payload.fromItemId === item.id) return;
-  await movePhoto(payload.photoId, payload.fromItemId, item.id);
-}
-
-async function onDropToUngrouped(e: DragEvent) {
-  const payload = readDrag(e);
-  if (!payload || !payload.fromItemId) return;
-  notif.add('Żeby odłożyć zdjęcie, utwórz z niego nowy folder albo przenieś do innego przedmiotu.', 'info');
-}
-
-async function createFromSelected() {
-  if (!selectedPhoto.value) return;
-  await movePhoto(selectedPhoto.value.photoId, selectedPhoto.value.fromItemId, 'new', newItemName.value || 'Nowy przedmiot');
-}
-
-async function assignSelected(toItemId: string) {
-  if (!selectedPhoto.value) return;
-  await movePhoto(selectedPhoto.value.photoId, selectedPhoto.value.fromItemId, toItemId);
+function publishLabel(item: ItemFolder): string {
+  const parts = [
+    item.olxPublishStatus === 'published' ? 'OLX' : null,
+    item.allegroPublishStatus === 'published' ? 'Allegro' : null,
+    item.vintedPublishStatus === 'published' ? 'Vinted' : null,
+  ].filter(Boolean);
+  if (parts.length) return `Wystawione: ${parts.join(', ')}`;
+  if (submitted.value) return 'Nie wystawiono — brak połączonego konta albo publikacja się nie udała.';
+  return 'Gotowe do wystawienia';
 }
 </script>
 
@@ -129,11 +120,17 @@ async function assignSelected(toItemId: string) {
   <div class="page">
     <div class="header">
       <div>
-        <h1>Wgraj wiele przedmiotów</h1>
-        <p class="sub">Wrzuć zdjęcia różnych rzeczy naraz. Aplikacja rozdzieli je na foldery i podpowie, jak fotografować każdy przedmiot.</p>
+        <h1>Szybkie wystawianie</h1>
+        <p class="sub">Wrzuć zdjęcia różnych rzeczy. Nie musisz pisać, ile jest przedmiotów. Aplikacja sama je rozdzieli i przygotuje aukcje.</p>
       </div>
       <AppButton variant="ghost" @click="router.push('/dashboard')">← Dashboard</AppButton>
     </div>
+
+    <p v-if="!claudeReady" class="notice">
+      Brak klucza Claude. Dodaj go w
+      <button class="link" @click="router.push('/settings')">Ustawieniach</button>,
+      inaczej zdjęcia nie zostaną rozdzielone.
+    </p>
 
     <div
       class="drop-zone"
@@ -151,94 +148,45 @@ async function assignSelected(toItemId: string) {
         class="hidden"
         @change="(e) => handleFiles((e.target as HTMLInputElement).files!)"
       />
-      <div v-if="isUploading" class="drop-label">Przesyłanie zdjęć...</div>
-      <div v-else class="drop-label">
+      <div class="drop-label">
         <span style="font-size:36px">📷</span>
-        <span>Przeciągnij dziesiątki zdjęć albo kliknij, aby wybrać pliki</span>
-        <span class="hint">Do 60 zdjęć w jednej partii. Kreator jednego ogłoszenia zostaje bez zmian.</span>
+        <span>Przeciągnij zdjęcia albo kliknij, aby wybrać pliki</span>
+        <span class="hint">Do 60 zdjęć. Po wrzuceniu aukcje przygotują się same.</span>
       </div>
     </div>
 
-    <div v-if="uploadedIds.length" class="pending">
-      <div class="pending-head">
-        <strong>{{ uploadedIds.length }} zdjęć gotowych do grupowania</strong>
-        <AppButton :loading="isGrouping" @click="groupPhotos">Rozdziel na przedmioty</AppButton>
-      </div>
-      <div class="grid">
-        <img v-for="id in uploadedIds" :key="id" :src="uploadUrl(id)" class="thumb" />
-      </div>
-    </div>
+    <LoadingSpinner v-if="isWorking" :label="progress || 'Przygotowuję aukcje...'" />
+    <p v-if="error" class="notice">{{ error }}</p>
 
-    <LoadingSpinner v-if="isGrouping" label="Rozdzielanie zdjęć na przedmioty..." />
-
-    <div v-if="groupingError" class="notice">{{ groupingError }}</div>
-
-    <section v-if="hasResults" class="results">
-      <h2>Foldery przedmiotów</h2>
-      <p class="hint">Przeciągnij zdjęcie na inny folder albo zaznacz je i przypisz ręcznie.</p>
-
-      <div
-        class="ungrouped"
-        @dragover.prevent
-        @drop.prevent="onDropToUngrouped"
-      >
-        <h3>Niepogrupowane zdjęcia ({{ store.ungroupedPhotoIds.length }})</h3>
-        <div v-if="store.ungroupedPhotoIds.length" class="grid">
-          <button
-            v-for="id in store.ungroupedPhotoIds"
-            :key="id"
-            class="photo-btn"
-            :class="{ selected: selectedPhoto?.photoId === id }"
-            draggable="true"
-            @dragstart="onPhotoDragStart($event, id, null)"
-            @click="selectedPhoto = { photoId: id, fromItemId: null }"
-          >
-            <img :src="uploadUrl(id)" class="thumb" />
-          </button>
+    <section v-if="auctions.length" class="results">
+      <div class="results-head">
+        <div>
+          <h2>Gotowe aukcje</h2>
+          <p class="hint">{{ readyAuctions.length }} z {{ auctions.length }} ma tytuł, opis, cenę i zdjęcia.</p>
         </div>
-        <p v-else class="hint">Wszystkie zdjęcia są w folderach.</p>
-      </div>
-
-      <div v-if="selectedPhoto" class="assign-bar">
-        <span>Zaznaczone zdjęcie:</span>
-        <select @change="assignSelected(($event.target as HTMLSelectElement).value)">
-          <option value="">Przenieś do folderu...</option>
-          <option v-for="item in store.items" :key="item.id" :value="item.id">{{ item.name }}</option>
-        </select>
-        <input v-model="newItemName" placeholder="Nazwa nowego przedmiotu" />
-        <AppButton size="sm" @click="createFromSelected">Utwórz nowy folder</AppButton>
-      </div>
-
-      <div class="folders">
-        <div
-          v-for="item in store.items"
-          :key="item.id"
-          class="folder"
-          @dragover.prevent
-          @drop.prevent="onDropToItem($event, item)"
+        <AppButton
+          :loading="isPublishing"
+          :disabled="readyAuctions.length === 0 || isWorking"
+          @click="submitAuctions"
         >
-          <div class="folder-head">
-            <div>
-              <strong>{{ item.name }}</strong>
-              <span class="meta">{{ item.itemType }} · {{ photoCountLabel(item.photoIds.length) }}</span>
-            </div>
-            <AppButton size="sm" variant="secondary" @click="router.push(`/items/${item.id}`)">Otwórz folder</AppButton>
-          </div>
-          <div class="grid">
-            <button
-              v-for="id in item.photoIds"
-              :key="id"
-              class="photo-btn"
-              :class="{ selected: selectedPhoto?.photoId === id }"
-              draggable="true"
-              @dragstart="onPhotoDragStart($event, id, item.id)"
-              @click="selectedPhoto = { photoId: id, fromItemId: item.id }"
-            >
-              <img :src="uploadUrl(id)" class="thumb" />
-            </button>
-          </div>
-        </div>
+          Wystaw wszystkie
+        </AppButton>
       </div>
+
+      <article v-for="item in auctions" :key="item.id" class="auction">
+        <img v-if="item.photoIds[0]" :src="uploadUrl(item.photoIds[0])" class="cover" />
+        <div>
+          <strong>{{ item.listingTitle || item.name }}</strong>
+          <p class="meta">{{ item.listingPrice == null ? 'Brak ceny' : `${item.listingPrice} PLN` }} · {{ photoCountLabel(item.photoIds.length) }}</p>
+          <p class="desc">{{ item.description || item.draftNote || 'Brak opisu.' }}</p>
+          <p class="meta">{{ publishLabel(item) }}</p>
+          <p v-if="item.priceNote" class="meta">{{ item.priceNote }}</p>
+        </div>
+      </article>
+
+      <p v-if="ungroupedPhotoIds.length" class="hint">
+        {{ ungroupedPhotoIds.length }} zdjęć nie trafiło do żadnej aukcji.
+      </p>
     </section>
   </div>
 </template>
@@ -247,20 +195,17 @@ async function assignSelected(toItemId: string) {
 .page { max-width: 1000px; margin: 0 auto; padding: 32px 20px; display: flex; flex-direction: column; gap: 20px; }
 .header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
 h1 { font-size: 28px; font-weight: 700; margin: 0; }
-.sub, .hint { color: #6b7280; font-size: 14px; }
+h2 { font-size: 20px; margin: 0; }
+.sub, .hint, .meta { color: #6b7280; font-size: 14px; }
 .drop-zone { border: 2px dashed #d1d5db; border-radius: 12px; padding: 36px; display: flex; justify-content: center; cursor: pointer; background: #fff; }
 .drop-zone--active { border-color: #7c3aed; background: #f5f3ff; }
 .drop-label { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #6b7280; text-align: center; }
 .hidden { display: none; }
-.pending, .results, .folder, .ungrouped { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; }
-.pending-head, .folder-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 12px; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
-.thumb { width: 100%; height: 90px; object-fit: cover; border-radius: 8px; display: block; }
-.photo-btn { padding: 0; border: 2px solid transparent; border-radius: 10px; background: none; cursor: grab; }
-.photo-btn.selected { border-color: #7c3aed; }
 .notice { background: #fff7ed; border: 1px solid #fed7aa; color: #9a3412; border-radius: 10px; padding: 12px 14px; font-size: 14px; }
-.folders { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.meta { display: block; font-size: 12px; color: #6b7280; font-weight: 400; }
-.assign-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #f5f3ff; border-radius: 10px; padding: 10px; }
-.assign-bar select, .assign-bar input { border: 1px solid #d1d5db; border-radius: 8px; padding: 6px 10px; }
+.link { border: 0; background: none; color: #7c3aed; cursor: pointer; padding: 0; font: inherit; text-decoration: underline; }
+.results { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.results-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.auction { display: grid; grid-template-columns: 120px 1fr; gap: 14px; border-top: 1px solid #f3f4f6; padding-top: 12px; }
+.cover { width: 120px; height: 120px; object-fit: cover; border-radius: 10px; }
+.desc { margin: 6px 0; white-space: pre-wrap; font-size: 14px; }
 </style>

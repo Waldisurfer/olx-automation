@@ -17,6 +17,30 @@ const isChecking = ref(true);
 const isConnecting = ref(false);
 const isConnectingAllegro = ref(false);
 const isConnectingVinted = ref(false);
+const claudeConfigured = ref(false);
+const claudeKey = ref('');
+const isSavingClaude = ref(false);
+
+async function loadClaude() {
+  try {
+    claudeConfigured.value = (await apiClient.get<{ configured: boolean }>('/settings/claude')).data.configured;
+  } catch {
+    claudeConfigured.value = false;
+  }
+}
+
+async function saveClaude() {
+  isSavingClaude.value = true;
+  try {
+    claudeConfigured.value = (await apiClient.put<{ configured: boolean }>('/settings/claude', { apiKey: claudeKey.value })).data.configured;
+    claudeKey.value = '';
+    notif.add('Zapisano klucz Claude.', 'success');
+  } catch (e) {
+    notif.add((e as Error).message, 'error');
+  } finally {
+    isSavingClaude.value = false;
+  }
+}
 
 async function checkStatus() {
   isChecking.value = true;
@@ -116,12 +140,27 @@ async function disconnectVinted() {
   notif.add('Usunięto zapisaną sesję Vinted.', 'info');
 }
 
-onMounted(checkStatus);
+onMounted(() => {
+  checkStatus();
+  loadClaude();
+});
 </script>
 
 <template>
   <div class="container">
     <h1>Ustawienia</h1>
+
+    <section class="card">
+      <h2>Klucz Claude</h2>
+      <div class="status" :class="claudeConfigured ? 'status--ok' : 'status--err'">
+        {{ claudeConfigured ? '✓ Klucz Claude jest zapisany' : '✗ Brak klucza Claude' }}
+      </div>
+      <p class="hint">Wklej klucz z console.anthropic.com. Jest potrzebny, żeby rozdzielić zdjęcia i napisać aukcje. Klucz zostaje na serwerze i nie jest pokazywany ponownie.</p>
+      <div class="btn-row">
+        <input v-model="claudeKey" type="password" autocomplete="off" placeholder="sk-ant-..." class="key-input" />
+        <AppButton :loading="isSavingClaude" :disabled="!claudeKey.trim()" @click="saveClaude">Zapisz klucz</AppButton>
+      </div>
+    </section>
 
     <section class="card">
       <h2>Konto OLX</h2>
@@ -216,6 +255,7 @@ h2 { font-size: 18px; font-weight: 600; margin-bottom: 16px; }
 .status--err { color: #dc2626; }
 .expires { font-size: 12px; font-weight: 400; color: #6b7280; }
 .btn-row { display: flex; gap: 10px; }
+.key-input { flex: 1; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; }
 .hint { font-size: 13px; color: #6b7280; line-height: 1.5; margin: 0 0 14px; }
 .info-list { display: flex; flex-direction: column; gap: 16px; }
 .info-item { font-size: 14px; }

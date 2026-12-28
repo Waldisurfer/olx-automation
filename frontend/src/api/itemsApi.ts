@@ -22,6 +22,26 @@ export const itemsApi = {
     return data;
   },
 
+  async fastPrepare(fileIds: string[]): Promise<IntakeResult & { ungroupedPhotoIds: string[] }> {
+    const { data } = await apiClient.post<IntakeResult & { ungroupedPhotoIds: string[] }>('/intake/fast', { fileIds });
+    return data;
+  },
+
+  async publishReady(itemIds: string[]): Promise<ItemFolder[]> {
+    const { data } = await apiClient.post<{ items: ItemFolder[] }>('/intake/publish', { itemIds });
+    return data.items;
+  },
+
+  async claudeStatus(): Promise<{ configured: boolean }> {
+    const { data } = await apiClient.get<{ configured: boolean }>('/settings/claude');
+    return data;
+  },
+
+  async saveClaudeKey(apiKey: string): Promise<{ configured: boolean }> {
+    const { data } = await apiClient.put<{ configured: boolean }>('/settings/claude', { apiKey });
+    return data;
+  },
+
   async update(id: string, patch: {
     name?: string;
     itemType?: string;
