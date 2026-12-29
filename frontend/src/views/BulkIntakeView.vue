@@ -35,9 +35,17 @@ const readyAuctions = computed(() => auctions.value.filter((item) =>
   Boolean(item.listingTitle?.trim() && item.description?.trim() && item.listingPrice && item.photoIds.length),
 ));
 
+function isPhoto(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name);
+}
+
 async function handleFiles(files: FileList | File[]) {
-  const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
-  if (!arr.length) return;
+  const arr = Array.from(files).filter(isPhoto);
+  if (!arr.length) {
+    notif.add('W tym folderze nie ma zdjęć JPG, PNG, WEBP ani HEIC.', 'error');
+    return;
+  }
   if (arr.length > 60) {
     notif.add('Maksymalnie 60 zdjęć w jednej partii.', 'error');
     return;
@@ -76,6 +84,12 @@ async function handleFiles(files: FileList | File[]) {
 function onDrop(e: DragEvent) {
   isDragging.value = false;
   if (e.dataTransfer?.files?.length) handleFiles(e.dataTransfer.files);
+}
+
+function onFolderPicked(e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (input.files?.length) handleFiles(input.files);
+  input.value = '';
 }
 
 async function submitAuctions() {
@@ -155,6 +169,21 @@ function publishLabel(item: ItemFolder): string {
       </div>
     </div>
 
+    <div class="folder-row">
+      <p class="hint">Albo wrzuć zdjęcia do folderu na swoim komputerze i wskaż ten folder tutaj.</p>
+      <input
+        ref="folderInput"
+        type="file"
+        multiple
+        webkitdirectory
+        class="hidden"
+        @change="onFolderPicked"
+      />
+      <AppButton variant="secondary" :disabled="isWorking" @click="($refs.folderInput as HTMLInputElement).click()">
+        Wybierz folder z komputera
+      </AppButton>
+    </div>
+
     <LoadingSpinner v-if="isWorking" :label="progress || 'Przygotowuję aukcje...'" />
     <p v-if="error" class="notice">{{ error }}</p>
 
@@ -197,6 +226,7 @@ function publishLabel(item: ItemFolder): string {
 h1 { font-size: 28px; font-weight: 700; margin: 0; }
 h2 { font-size: 20px; margin: 0; }
 .sub, .hint, .meta { color: #6b7280; font-size: 14px; }
+.folder-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px 16px; }
 .drop-zone { border: 2px dashed #d1d5db; border-radius: 12px; padding: 36px; display: flex; justify-content: center; cursor: pointer; background: #fff; }
 .drop-zone--active { border-color: #7c3aed; background: #f5f3ff; }
 .drop-label { display: flex; flex-direction: column; align-items: center; gap: 8px; color: #6b7280; text-align: center; }
