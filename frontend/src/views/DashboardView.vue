@@ -52,7 +52,7 @@ const itemReminders = computed(() => itemsStore.items.filter((item) => {
         <p class="sub" v-if="active.length">{{ active.length }} aktywnych · {{ totalValue.toLocaleString('pl-PL') }} PLN łączna wartość</p>
       </div>
       <div class="header-actions">
-        <AppButton variant="secondary" @click="router.push('/intake')">Wgraj wiele przedmiotów</AppButton>
+        <AppButton variant="secondary" @click="router.push('/intake')">Szybkie wystawianie</AppButton>
         <AppButton @click="router.push('/listings/new')">+ Nowe ogłoszenie</AppButton>
       </div>
     </div>

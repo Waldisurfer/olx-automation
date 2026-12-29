@@ -12,6 +12,7 @@ import { listingRouter } from './routes/listingRoutes.js';
 import { categoryRouter } from './routes/categoryRoutes.js';
 import { itemRouter } from './routes/itemRoutes.js';
 import { intakeRouter } from './routes/intakeRoutes.js';
+import { settingsRouter } from './routes/settingsRoutes.js';
 import { saleRouter } from './routes/saleRoutes.js';
 import { getMarketplaceConnections } from './services/marketplacePublish.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
@@ -52,6 +53,7 @@ export function createServer() {
   app.use('/api/listings', listingRouter);
   app.use('/api/categories', categoryRouter);
   app.use('/api/intake', intakeRouter);
+  app.use('/api/settings', settingsRouter);
   app.use('/api/items', itemRouter);
   app.use('/api/sales', saleRouter);
   app.get('/api/marketplaces/status', async (_req, res, next) => {

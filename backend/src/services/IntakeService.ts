@@ -36,6 +36,7 @@ import {
   normalizeClaudeGroups,
   uniqueIds,
 } from './itemGrouping.js';
+import { claudeKeyConfigured, isAuctionReady } from './fastAuction.js';
 import { mergeCoveredShots, missingShots, shotListForItem } from './photoGuidance.js';
 
 const CHUNK_SIZE = 8;
@@ -226,6 +227,48 @@ export const IntakeService = {
     }, owner);
 
     return { batch, items };
+  },
+
+  async fastPrepare(fileIds: string[], ownerInput: Owner): Promise<{
+    batch: IntakeBatch;
+    items: ItemFolder[];
+    ungroupedPhotoIds: string[];
+  }> {
+    if (!claudeKeyConfigured(config.anthropic.apiKey)) {
+      throw httpError(400, 'Szybkie wystawianie wymaga klucza Claude. Dodaj go w Ustawieniach.');
+    }
+
+    const grouped = await this.process(fileIds, ownerInput);
+    if (grouped.items.length === 0) {
+      throw httpError(400, grouped.batch.groupingError || 'Nie udało się rozdzielić zdjęć na przedmioty.');
+    }
+
+    const items: ItemFolder[] = [];
+    for (const item of grouped.items) {
+      items.push(await this.researchItem(item.id, ownerInput));
+    }
+
+    return {
+      batch: grouped.batch,
+      items,
+      ungroupedPhotoIds: grouped.batch.ungroupedPhotoIds,
+    };
+  },
+
+  async publishReady(itemIds: string[], ownerInput: Owner): Promise<ItemFolder[]> {
+    const owner = requireOwner(ownerInput);
+    const ids = uniqueIds(itemIds);
+    if (ids.length === 0) throw httpError(400, 'Brak gotowych aukcji do wystawienia.');
+
+    const published: ItemFolder[] = [];
+    for (const id of ids) {
+      const item = await this.getItem(id, owner);
+      if (!isAuctionReady(item)) {
+        throw httpError(400, `Aukcja „${item.name}” nie jest jeszcze gotowa.`);
+      }
+      published.push(await this.publishItem(id, owner));
+    }
+    return published;
   },
 
   async listItems(ownerInput: Owner): Promise<ItemFolder[]> {

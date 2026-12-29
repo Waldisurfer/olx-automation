@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { config } from '../config/AppConfig.js';
 import { OlxAuthService } from '../services/OlxAuthService.js';
 import { AllegroAuthService, allegroCredentialsConfigured } from '../services/AllegroAuthService.js';
 import { VintedSessionService } from '../services/VintedSessionService.js';
@@ -15,6 +16,10 @@ authRouter.get('/marketplaces/status', async (_req, res, next) => {
 });
 
 authRouter.get('/olx/url', (_req, res) => {
+  if (!config.olx.clientId || !config.olx.clientSecret) {
+    res.status(400).json({ error: 'Najpierw zapisz OLX_CLIENT_ID i OLX_CLIENT_SECRET. Samo konto OLX nie wystarczy.' });
+    return;
+  }
   res.json({ url: OlxAuthService.getAuthorizationUrl() });
 });
 
