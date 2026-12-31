@@ -7,3 +7,5 @@ backend/uploads/*
 !backend/uploads/.gitkeep
 *.log
 .DS_Store
+photos-to-sell/*
+!photos-to-sell/README.txt
